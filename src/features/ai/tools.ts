@@ -15,6 +15,8 @@ import { DAYS_UZ } from '@/constants'
 import { currentVersion } from '@/features/_shared/versions'
 import { teacherOffReason } from '@/engine/teacherDays'
 import { confirmAsync } from '@/store/confirm'
+import { tri, dayName } from '@/i18n'
+import { normalize } from './offlineNLU'
 
 // --------- Tiplar ---------
 
@@ -109,6 +111,19 @@ function findEntity<T extends { id: string; fullName?: string; name?: string; sh
     list.find((x) => nameOf(x) === q || shortOf(x) === q) ||
     list.find((x) => nameOf(x).startsWith(q) || shortOf(x).startsWith(q)) ||
     list.find((x) => nameOf(x).includes(q) || shortOf(x).includes(q)) ||
+    foldedFind(list, query, nameOf, shortOf)
+  )
+}
+
+/** "Yoldoshev" ↔ "Yo'ldoshev", "5a" / "5 A" / "5-А" ↔ "5-A": apostrof, defis, bo'shliq va kirill/lotin farqisiz solishtirish */
+function foldedFind<T>(list: T[], query: string, nameOf: (x: T) => string, shortOf: (x: T) => string): T | null {
+  const fold = (x: string) => normalize(x).replace(/[^a-z0-9]/g, '')
+  const fq = fold(query)
+  if (!fq) return null
+  return (
+    list.find((x) => fold(nameOf(x)) === fq || fold(shortOf(x)) === fq) ||
+    list.find((x) => fold(nameOf(x)).startsWith(fq) || fold(shortOf(x)).startsWith(fq)) ||
+    (fq.length >= 3 ? list.find((x) => fold(nameOf(x)).includes(fq)) : undefined) ||
     null
   )
 }
@@ -119,8 +134,11 @@ function listForEntity(p: Project, e: AnyEntity) {
 }
 function entityUz(e: AnyEntity, plural = false): string {
   const m: Record<AnyEntity, [string, string]> = {
-    teacher: ["o'qituvchi", "o'qituvchilar"], class: ['sinf', 'sinflar'],
-    subject: ['fan', 'fanlar'], room: ['xona', 'xonalar'], lesson: ['dars', 'darslar'],
+    teacher: [tri("o'qituvchi", 'учитель', 'teacher'), tri("o'qituvchilar", 'учителя', 'teachers')],
+    class: [tri('sinf', 'класс', 'class'), tri('sinflar', 'классы', 'classes')],
+    subject: [tri('fan', 'предмет', 'subject'), tri('fanlar', 'предметы', 'subjects')],
+    room: [tri('xona', 'кабинет', 'room'), tri('xonalar', 'кабинеты', 'rooms')],
+    lesson: [tri('dars', 'урок', 'lesson'), tri('darslar', 'уроки', 'lessons')],
   }
   return plural ? m[e][1] : m[e][0]
 }
@@ -132,8 +150,8 @@ function panelForEntity(e: AnyEntity): string {
 function parseDay(x: string): number | null {
   const t = x.toLowerCase().trim()
   const maps: [RegExp, number][] = [
-    [/^(du|dush|понед|mon)/, 0], [/^(se|sesh|втор|tue)/, 1], [/^(ch|chor|сред|wed)/, 2],
-    [/^(pa|paysh|четв|thu)/, 3], [/^(ju|jum|пятн|fri)/, 4], [/^(sh|shan|суб|sat)/, 5],
+    [/^(du|dush|понед|ponedel|mon)/, 0], [/^(se|sesh|втор|vtorn|tue)/, 1], [/^(ch|chor|сред|sred|wed)/, 2],
+    [/^(pa|paysh|четв|chetv|thu)/, 3], [/^(ju|jum|пятн|pyatn|fri)/, 4], [/^(sh|shan|суб|subbot|sat)/, 5],
   ]
   for (const [re, i] of maps) if (re.test(t)) return i
   const num = Number(t)
@@ -163,7 +181,7 @@ export const TOOLS: ToolDef[] = [
     run: (a, ctx) => {
       const p = ctx.getProject()
       const name = titleCase(s(a.name))
-      if (!name) return { ok: false, message: "O'qituvchi ismini ayting." }
+      if (!name) return { ok: false, message: tri("O'qituvchi ismini ayting.", 'Укажите имя учителя.', "Please provide the teacher's name.") }
       const t = newTeacher(p.school, name)
       const wk = n(a.weeklyMax); if (wk != null) t.weeklyMax = wk
       const dc = n(a.dailyCapacity); if (dc != null) t.dailyCapacity = dc
@@ -181,7 +199,7 @@ export const TOOLS: ToolDef[] = [
         t.methodicalDays = days.sort((a, b) => a - b)
       }
       ctx.addTeacher(t)
-      return { ok: true, message: `✓ "${name}" o'qituvchi qo'shildi.`, navigate: 'teachers' }
+      return { ok: true, message: tri(`✓ "${name}" o'qituvchi qo'shildi.`, `✓ Учитель "${name}" добавлен.`, `✓ Teacher "${name}" added.`), navigate: 'teachers' }
     },
   },
   {
@@ -196,7 +214,7 @@ export const TOOLS: ToolDef[] = [
     run: (a, ctx) => {
       const p = ctx.getProject()
       const name = s(a.name)
-      if (!name) return { ok: false, message: 'Sinf nomini ayting.' }
+      if (!name) return { ok: false, message: tri('Sinf nomini ayting.', 'Укажите название класса.', 'Please provide the class name.') }
       const c = newClass(p.school, name)
       c.short = name
       const sh = n(a.shift); if (sh && sh >= 1) c.shiftIndex = sh
@@ -204,7 +222,7 @@ export const TOOLS: ToolDef[] = [
       const ct = s(a.classTeacher)
       if (ct) { const t = findEntity(p.teachers, ct); if (t) c.classTeacherId = t.id }
       ctx.addClass(c)
-      return { ok: true, message: `✓ "${name}" sinfi qo'shildi.`, navigate: 'classes' }
+      return { ok: true, message: tri(`✓ "${name}" sinfi qo'shildi.`, `✓ Класс "${name}" добавлен.`, `✓ Class "${name}" added.`), navigate: 'classes' }
     },
   },
   {
@@ -214,9 +232,9 @@ export const TOOLS: ToolDef[] = [
     run: (a, ctx) => {
       const p = ctx.getProject()
       const name = titleCase(s(a.name))
-      if (!name) return { ok: false, message: 'Fan nomini ayting.' }
+      if (!name) return { ok: false, message: tri('Fan nomini ayting.', 'Укажите название предмета.', 'Please provide the subject name.') }
       ctx.addSubject(newSubject(p.school, name, p.subjects.length))
-      return { ok: true, message: `✓ "${name}" fani qo'shildi.`, navigate: 'subjects' }
+      return { ok: true, message: tri(`✓ "${name}" fani qo'shildi.`, `✓ Предмет "${name}" добавлен.`, `✓ Subject "${name}" added.`), navigate: 'subjects' }
     },
   },
   {
@@ -230,12 +248,12 @@ export const TOOLS: ToolDef[] = [
     run: (a, ctx) => {
       const p = ctx.getProject()
       const name = s(a.name)
-      if (!name) return { ok: false, message: 'Xona nomini ayting.' }
+      if (!name) return { ok: false, message: tri('Xona nomini ayting.', 'Укажите название кабинета.', 'Please provide the room name.') }
       const r = newRoom(p.school, name)
       const cap = n(a.capacity); if (cap != null) r.capacity = cap
       const ty = s(a.type); if (ty) r.type = ty
       ctx.addRoom(r)
-      return { ok: true, message: `✓ "${name}" xonasi qo'shildi.`, navigate: 'rooms' }
+      return { ok: true, message: tri(`✓ "${name}" xonasi qo'shildi.`, `✓ Кабинет "${name}" добавлен.`, `✓ Room "${name}" added.`), navigate: 'rooms' }
     },
   },
   {
@@ -251,14 +269,14 @@ export const TOOLS: ToolDef[] = [
     run: (a, ctx) => {
       const p = ctx.getProject()
       const subj = findEntity(p.subjects, s(a.subject))
-      if (!subj) return { ok: false, message: `"${s(a.subject)}" fani topilmadi. Avval fanni qo'shing.` }
+      if (!subj) return { ok: false, message: tri(`"${s(a.subject)}" fani topilmadi. Avval fanni qo'shing.`, `Предмет "${s(a.subject)}" не найден. Сначала добавьте предмет.`, `Subject "${s(a.subject)}" not found. Add the subject first.`) }
       const teacher = findEntity(p.teachers, s(a.teacher))
-      if (!teacher) return { ok: false, message: `"${s(a.teacher)}" o'qituvchi topilmadi.` }
+      if (!teacher) return { ok: false, message: tri(`"${s(a.teacher)}" o'qituvchi topilmadi.`, `Учитель "${s(a.teacher)}" не найден.`, `Teacher "${s(a.teacher)}" not found.`) }
       const clsNames = Array.isArray(a.classes) ? a.classes.map(s) : [s(a.classes)]
       const clsIds: string[] = []
       for (const cn of clsNames) {
         const c = findEntity(p.classes, cn)
-        if (!c) return { ok: false, message: `"${cn}" sinfi topilmadi.` }
+        if (!c) return { ok: false, message: tri(`"${cn}" sinfi topilmadi.`, `Класс "${cn}" не найден.`, `Class "${cn}" not found.`) }
         clsIds.push(c.id)
       }
       const hours = n(a.hours) ?? 1
@@ -270,7 +288,7 @@ export const TOOLS: ToolDef[] = [
       l.consecutive = a.consecutive === true
       ctx.addLesson(l)
       const clsLabel = clsNames.join(', ')
-      return { ok: true, message: `✓ Dars qo'shildi: ${subj.name} — ${clsLabel} — ${teacher.short} (${hours} soat).`, navigate: 'lessons' }
+      return { ok: true, message: tri(`✓ Dars qo'shildi: ${subj.name} — ${clsLabel} — ${teacher.short} (${hours} soat).`, `✓ Урок добавлен: ${subj.name} — ${clsLabel} — ${teacher.short} (${hours} ч).`, `✓ Lesson added: ${subj.name} — ${clsLabel} — ${teacher.short} (${hours} h).`), navigate: 'lessons' }
     },
   },
   {
@@ -286,8 +304,8 @@ export const TOOLS: ToolDef[] = [
       const from = n(a.fromGrade) ?? 1
       const to = n(a.toGrade) ?? from
       const letters = (Array.isArray(a.letters) ? a.letters.map(s) : [s(a.letters)]).filter(Boolean)
-      if (letters.length === 0) return { ok: false, message: 'Harflarni ayting, masalan A, B.' }
-      if (to < from || to - from > 15) return { ok: false, message: "Sinf oralig'i noto'g'ri." }
+      if (letters.length === 0) return { ok: false, message: tri('Harflarni ayting, masalan A, B.', 'Укажите буквы, например A, B.', 'Please provide the letters, e.g. A, B.') }
+      if (to < from || to - from > 15) return { ok: false, message: tri("Sinf oralig'i noto'g'ri.", 'Неверный диапазон классов.', 'Invalid grade range.') }
       const created: SchoolClass[] = []
       for (let g = from; g <= to; g++) {
         for (const L of letters) {
@@ -298,7 +316,7 @@ export const TOOLS: ToolDef[] = [
         }
       }
       ctx.addMany('classes', created)
-      return { ok: true, message: `✓ ${created.length} ta sinf yaratildi (${from}-${to}, ${letters.join('/')}).`, navigate: 'classes' }
+      return { ok: true, message: tri(`✓ ${created.length} ta sinf yaratildi (${from}-${to}, ${letters.join('/')}).`, `✓ Создано классов: ${created.length} (${from}-${to}, ${letters.join('/')}).`, `✓ ${created.length} classes created (${from}-${to}, ${letters.join('/')}).`), navigate: 'classes' }
     },
   },
 
@@ -327,7 +345,7 @@ export const TOOLS: ToolDef[] = [
         if (placed >= count) break
       }
       ctx.addMany('classes', created)
-      return { ok: true, message: `✓ ${created.length} ta sinf qo'shildi.`, navigate: 'classes' }
+      return { ok: true, message: tri(`✓ ${created.length} ta sinf qo'shildi.`, `✓ Добавлено классов: ${created.length}.`, `✓ ${created.length} classes added.`), navigate: 'classes' }
     },
   },
 
@@ -374,7 +392,7 @@ export const TOOLS: ToolDef[] = [
         i++
       }
       ctx.addMany('subjects', created)
-      return { ok: true, message: `✓ ${created.length} ta fan qo'shildi.`, navigate: 'subjects' }
+      return { ok: true, message: tri(`✓ ${created.length} ta fan qo'shildi.`, `✓ Добавлено предметов: ${created.length}.`, `✓ ${created.length} subjects added.`), navigate: 'subjects' }
     },
   },
 
@@ -407,7 +425,7 @@ export const TOOLS: ToolDef[] = [
         created.push(t)
       }
       ctx.addMany('teachers', created)
-      return { ok: true, message: `✓ ${created.length} ta o'qituvchi qo'shildi.`, navigate: 'teachers' }
+      return { ok: true, message: tri(`✓ ${created.length} ta o'qituvchi qo'shildi.`, `✓ Добавлено учителей: ${created.length}.`, `✓ ${created.length} teachers added.`), navigate: 'teachers' }
     },
   },
 
@@ -443,7 +461,7 @@ export const TOOLS: ToolDef[] = [
         }
       }
       ctx.addMany('rooms', created)
-      return { ok: true, message: `✓ ${created.length} ta xona qo'shildi.`, navigate: 'rooms' }
+      return { ok: true, message: tri(`✓ ${created.length} ta xona qo'shildi.`, `✓ Добавлено кабинетов: ${created.length}.`, `✓ ${created.length} rooms added.`), navigate: 'rooms' }
     },
   },
 
@@ -460,7 +478,7 @@ export const TOOLS: ToolDef[] = [
     run: (a, ctx) => {
       const p = ctx.getProject()
       const t = findEntity(p.teachers, s(a.name))
-      if (!t) return { ok: false, message: `"${s(a.name)}" o'qituvchi topilmadi.` }
+      if (!t) return { ok: false, message: tri(`"${s(a.name)}" o'qituvchi topilmadi.`, `Учитель "${s(a.name)}" не найден.`, `Teacher "${s(a.name)}" not found.`) }
       const patch: Partial<Teacher> = {}
       const wk = n(a.weeklyMax); if (wk != null) patch.weeklyMax = wk
       const dc = n(a.dailyCapacity); if (dc != null) patch.dailyCapacity = dc
@@ -477,9 +495,9 @@ export const TOOLS: ToolDef[] = [
           patch.methodicalDays = days.sort((a, b) => a - b)
         }
       }
-      if (Object.keys(patch).length === 0) return { ok: false, message: 'Nimani o\'zgartirishni aniq ayting (norma, sig\'im, metodik kunlar).' }
+      if (Object.keys(patch).length === 0) return { ok: false, message: tri('Nimani o\'zgartirishni aniq ayting (norma, sig\'im, metodik kunlar).', 'Уточните, что изменить (норма, вместимость, методические дни).', 'Please specify what to change (weekly limit, daily capacity, methodical days).') }
       ctx.updateTeacher(t.id, patch)
-      return { ok: true, message: `✓ ${t.short} ma'lumotlari yangilandi.`, navigate: 'teachers' }
+      return { ok: true, message: tri(`✓ ${t.short} ma'lumotlari yangilandi.`, `✓ Данные ${t.short} обновлены.`, `✓ ${t.short} details updated.`), navigate: 'teachers' }
     },
   },
   {
@@ -494,15 +512,15 @@ export const TOOLS: ToolDef[] = [
     run: (a, ctx) => {
       const p = ctx.getProject()
       const c = findEntity(p.classes, s(a.name))
-      if (!c) return { ok: false, message: `"${s(a.name)}" sinfi topilmadi.` }
+      if (!c) return { ok: false, message: tri(`"${s(a.name)}" sinfi topilmadi.`, `Класс "${s(a.name)}" не найден.`, `Class "${s(a.name)}" not found.`) }
       const patch: Partial<SchoolClass> = {}
       const sh = n(a.shift); if (sh && sh >= 1) patch.shiftIndex = sh
       const b = s(a.building); if (b) patch.building = b
       const ct = s(a.classTeacher)
       if (ct) { const t = findEntity(p.teachers, ct); if (t) patch.classTeacherId = t.id }
-      if (Object.keys(patch).length === 0) return { ok: false, message: 'Nimani o\'zgartirishni ayting (navbat, bino, rahbar).' }
+      if (Object.keys(patch).length === 0) return { ok: false, message: tri('Nimani o\'zgartirishni ayting (navbat, bino, rahbar).', 'Уточните, что изменить (смена, здание, классный руководитель).', 'Please specify what to change (shift, building, class teacher).') }
       ctx.updateClass(c.id, patch)
-      return { ok: true, message: `✓ ${c.name} yangilandi.`, navigate: 'classes' }
+      return { ok: true, message: tri(`✓ ${c.name} yangilandi.`, `✓ ${c.name} обновлён.`, `✓ ${c.name} updated.`), navigate: 'classes' }
     },
   },
   {
@@ -517,15 +535,15 @@ export const TOOLS: ToolDef[] = [
       const p = ctx.getProject()
       const entity = s(a.entity) as AnyEntity
       const from = s(a.from); const to = s(a.to)
-      if (!to) return { ok: false, message: 'Yangi nomni ayting.' }
+      if (!to) return { ok: false, message: tri('Yangi nomni ayting.', 'Укажите новое название.', 'Please provide the new name.') }
       const list = listForEntity(p, entity) as { id: string; fullName?: string; name?: string }[]
       const found = findEntity(list, from)
-      if (!found) return { ok: false, message: `"${from}" ${entityUz(entity)} topilmadi.` }
+      if (!found) return { ok: false, message: tri(`"${from}" ${entityUz(entity)} topilmadi.`, `Не найдено: "${from}" (${entityUz(entity)}).`, `"${from}" (${entityUz(entity)}) not found.`) }
       if (entity === 'teacher') ctx.updateTeacher(found.id, { fullName: titleCase(to) })
       else if (entity === 'class') ctx.updateClass(found.id, { name: to, short: to })
       else if (entity === 'subject') ctx.updateSubject(found.id, { name: titleCase(to) })
       else if (entity === 'room') ctx.updateRoom(found.id, { name: to })
-      return { ok: true, message: `✓ Nomi o'zgartirildi: "${to}".`, navigate: panelForEntity(entity) }
+      return { ok: true, message: tri(`✓ Nomi o'zgartirildi: "${to}".`, `✓ Название изменено: "${to}".`, `✓ Renamed to "${to}".`), navigate: panelForEntity(entity) }
     },
   },
   {
@@ -538,12 +556,12 @@ export const TOOLS: ToolDef[] = [
     run: (a, ctx) => {
       const p = ctx.getProject()
       const t = findEntity(p.teachers, s(a.teacher))
-      if (!t) return { ok: false, message: `"${s(a.teacher)}" o'qituvchi topilmadi.` }
+      if (!t) return { ok: false, message: tri(`"${s(a.teacher)}" o'qituvchi topilmadi.`, `Учитель "${s(a.teacher)}" не найден.`, `Teacher "${s(a.teacher)}" not found.`) }
       const subj = findEntity(p.subjects, s(a.subject))
-      if (!subj) return { ok: false, message: `"${s(a.subject)}" fani topilmadi.` }
-      if (t.subjectIds.includes(subj.id)) return { ok: true, message: `${t.short} allaqachon ${subj.name} fanini o'qitadi.` }
+      if (!subj) return { ok: false, message: tri(`"${s(a.subject)}" fani topilmadi.`, `Предмет "${s(a.subject)}" не найден.`, `Subject "${s(a.subject)}" not found.`) }
+      if (t.subjectIds.includes(subj.id)) return { ok: true, message: tri(`${t.short} allaqachon ${subj.name} fanini o'qitadi.`, `${t.short} уже преподаёт предмет ${subj.name}.`, `${t.short} already teaches ${subj.name}.`) }
       ctx.updateTeacher(t.id, { subjectIds: [...t.subjectIds, subj.id] })
-      return { ok: true, message: `✓ ${t.short}ga "${subj.name}" fani biriktirildi.`, navigate: 'teachers' }
+      return { ok: true, message: tri(`✓ ${t.short}ga "${subj.name}" fani biriktirildi.`, `✓ Учителю ${t.short} назначен предмет "${subj.name}".`, `✓ Subject "${subj.name}" assigned to ${t.short}.`), navigate: 'teachers' }
     },
   },
 
@@ -560,23 +578,23 @@ export const TOOLS: ToolDef[] = [
       const entity = s(a.entity) as AnyEntity
       const list = listForEntity(p, entity) as { id: string; fullName?: string; name?: string }[]
       const found = findEntity(list, s(a.name))
-      if (!found) return { ok: false, message: `"${s(a.name)}" nomli ${entityUz(entity)} topilmadi.` }
+      if (!found) return { ok: false, message: tri(`"${s(a.name)}" nomli ${entityUz(entity)} topilmadi.`, `Не найдено: "${s(a.name)}" (${entityUz(entity)}).`, `"${s(a.name)}" (${entityUz(entity)}) not found.`) }
       const label = found.fullName ?? found.name ?? ''
       // Bu qaytarib bo'lmaydigan amal (bog'langan darslar va jadval yozuvlari ham o'chadi) — doim tasdiq so'raymiz
       const ok = await confirmAsync({
-        title: `${label} o'chirilsinmi?`,
-        message: `"${label}" (${entityUz(entity)}) o'chiriladi. Unga bog'langan darslar va jadval yozuvlari ham olib tashlanadi.`,
-        confirmText: "Ha, o'chir",
+        title: tri(`${label} o'chirilsinmi?`, `Удалить ${label}?`, `Delete ${label}?`),
+        message: tri(`"${label}" (${entityUz(entity)}) o'chiriladi. Unga bog'langan darslar va jadval yozuvlari ham olib tashlanadi.`, `"${label}" (${entityUz(entity)}) будет удалён. Связанные уроки и записи расписания также будут удалены.`, `"${label}" (${entityUz(entity)}) will be deleted. Related lessons and timetable entries will also be removed.`),
+        confirmText: tri("Ha, o'chir", 'Да, удалить', 'Yes, delete'),
         tone: 'danger',
       })
-      if (!ok) return { ok: false, message: 'Bekor qilindi — hech narsa o‘chirilmadi.' }
+      if (!ok) return { ok: false, message: tri('Bekor qilindi — hech narsa o‘chirilmadi.', 'Отменено — ничего не удалено.', 'Cancelled — nothing was deleted.') }
       await ctx.backup().catch(() => {})
       if (entity === 'teacher') ctx.removeTeacher(found.id)
       else if (entity === 'class') ctx.removeClass(found.id)
       else if (entity === 'subject') ctx.removeSubject(found.id)
       else if (entity === 'room') ctx.removeRoom(found.id)
       else if (entity === 'lesson') ctx.removeLesson(found.id)
-      return { ok: true, message: `✓ "${label}" o'chirildi.`, navigate: panelForEntity(entity) }
+      return { ok: true, message: tri(`✓ "${label}" o'chirildi.`, `✓ "${label}" удалён.`, `✓ "${label}" deleted.`), navigate: panelForEntity(entity) }
     },
   },
 
@@ -589,30 +607,35 @@ export const TOOLS: ToolDef[] = [
     ],
     run: async (a, ctx) => {
       const p = ctx.getProject()
-      if (p.lessons.length === 0) return { ok: false, message: 'Avval darslarni kiriting — jadval tuzish uchun o\'quv reja kerak.' }
+      if (p.lessons.length === 0) return { ok: false, message: tri('Avval darslarni kiriting — jadval tuzish uchun o\'quv reja kerak.', 'Сначала введите уроки — для составления расписания нужен учебный план.', 'Add lessons first — a curriculum is required to build the timetable.') }
       ctx.setActivePanel('distribution')
       const restarts = Math.min(10, Math.max(1, n(a.restarts) ?? 3))
       const v = await ctx.generate({ seed: Math.floor(Math.random() * 1e9), considerRooms: true, spreadDays: true, minimizeGaps: true, restarts, autoRelax: true })
       ctx.addGeneratedTimetable(v)
       const total = v.stats.placed + v.stats.unplaced
       if (v.stats.unplaced === 0) {
-        return { ok: true, message: `✓ Jadval tayyor! Barcha ${v.stats.placed} dars joylashtirildi. Qat'iy to'qnashuv: ${v.stats.hardViolations}, o'qituvchi oynalari: ${v.stats.teacherGaps}.` }
+        return { ok: true, message: tri(`✓ Jadval tayyor! Barcha ${v.stats.placed} dars joylashtirildi. Qat'iy to'qnashuv: ${v.stats.hardViolations}, o'qituvchi oynalari: ${v.stats.teacherGaps}.`, `✓ Расписание готово! Все ${v.stats.placed} уроков размещены. Жёстких конфликтов: ${v.stats.hardViolations}, окон у учителей: ${v.stats.teacherGaps}.`, `✓ Timetable ready! All ${v.stats.placed} lessons placed. Hard conflicts: ${v.stats.hardViolations}, teacher gaps: ${v.stats.teacherGaps}.`) }
       }
       // Unplaced > 0 — foydalanuvchiga aqlli tushuntirish va amaliy tavsiya
       const pct = Math.round((v.stats.placed / total) * 100)
       const proj = ctx.getProject()
       const workDays = proj.school.workDays
       const nClasses = proj.classes.length
-      const capacity = nClasses * workDays * 6
+      const capacity = nClasses * workDays * proj.school.maxLessonsPerDay
       const reasonLines: string[] = []
-      if (total > capacity) {
-        reasonLines.push(`• Umumiy soatlar (${total}) sinflarning fizik sig'imidan (${capacity} = ${nClasses} sinf × ${workDays} kun × 6 dars) oshib ketdi.`)
-        reasonLines.push(`• Yechim: Maktab → "Kuniga maksimal dars" ni 7-8 ga oshiring, YOKI ish kunlari sonini 6 ga ko'tiring, YOKI darslar sonini kamaytiring.`)
+      // Aniq sabab (qaysi o'qituvchi/dars, necha soat yetishmaydi) — loyiha tekshiruvidan
+      const { validateProject } = await import('@/engine/validate')
+      const real = validateProject(proj).issues.filter((i) => i.severity !== 'info').slice(0, 4)
+      if (real.length > 0) {
+        for (const i of real) reasonLines.push(`• ${i.message}${i.hint ? ` → ${i.hint}` : ''}`)
+      } else if (total > capacity) {
+        reasonLines.push(tri(`• Umumiy soatlar (${total}) sinflarning fizik sig'imidan (${capacity} = ${nClasses} sinf × ${workDays} kun × ${proj.school.maxLessonsPerDay} dars) oshib ketdi.`, `• Общее число часов (${total}) превышает физическую вместимость классов (${capacity} = ${nClasses} классов × ${workDays} дней × ${proj.school.maxLessonsPerDay} уроков).`, `• Total hours (${total}) exceed the physical capacity of classes (${capacity} = ${nClasses} classes × ${workDays} days × ${proj.school.maxLessonsPerDay} lessons).`))
+        reasonLines.push(tri(`• Yechim: Maktab → "Kuniga maksimal dars" ni 7-8 ga oshiring, YOKI ish kunlari sonini 6 ga ko'tiring, YOKI darslar sonini kamaytiring.`, `• Решение: Школа → увеличьте "Максимум уроков в день" до 7-8, ИЛИ увеличьте число рабочих дней до 6, ИЛИ уменьшите количество уроков.`, `• Fix: School → raise "Max lessons per day" to 7-8, OR increase work days to 6, OR reduce the number of lessons.`))
       } else {
-        reasonLines.push(`• O'qituvchilar yoki xonalar yetarli emas bo'lishi mumkin — Konfliktlar bo'limida tekshiring.`)
-        reasonLines.push(`• Yechim: Ba'zi o'qituvchilarning kunlik sig'im/haftalik normasini oshiring, yoki yangi o'qituvchi/xona qo'shing.`)
+        reasonLines.push(tri(`• O'qituvchilar yoki xonalar yetarli emas bo'lishi mumkin — Konfliktlar bo'limida tekshiring.`, `• Возможно, не хватает учителей или кабинетов — проверьте в разделе «Конфликты».`, `• There may not be enough teachers or rooms — check the Conflicts section.`))
+        reasonLines.push(tri(`• Yechim: Ba'zi o'qituvchilarning kunlik sig'im/haftalik normasini oshiring, yoki yangi o'qituvchi/xona qo'shing.`, `• Решение: увеличьте дневную вместимость/недельную норму некоторых учителей или добавьте нового учителя/кабинет.`, `• Fix: increase some teachers' daily capacity/weekly limit, or add a new teacher/room.`))
       }
-      return { ok: true, message: `✓ Jadval tuzildi: ${v.stats.placed}/${total} dars (${pct}%) joylashtirildi.\n\n${v.stats.unplaced} dars joylashmadi, sabablari:\n${reasonLines.join('\n')}` }
+      return { ok: true, message: tri(`✓ Jadval tuzildi: ${v.stats.placed}/${total} dars (${pct}%) joylashtirildi.\n\n${v.stats.unplaced} dars joylashmadi, sabablari:\n${reasonLines.join('\n')}`, `✓ Расписание составлено: размещено ${v.stats.placed}/${total} уроков (${pct}%).\n\nНе размещено уроков: ${v.stats.unplaced}, причины:\n${reasonLines.join('\n')}`, `✓ Timetable built: ${v.stats.placed}/${total} lessons (${pct}%) placed.\n\n${v.stats.unplaced} lessons could not be placed, reasons:\n${reasonLines.join('\n')}`) }
     },
   },
   {
@@ -622,11 +645,11 @@ export const TOOLS: ToolDef[] = [
     run: async (_a, ctx) => {
       const p = ctx.getProject()
       const latest = currentVersion(p.timetables)
-      if (!latest || latest.entries.length === 0) return { ok: false, message: 'Avval jadval tuzing.' }
+      if (!latest || latest.entries.length === 0) return { ok: false, message: tri('Avval jadval tuzing.', 'Сначала составьте расписание.', 'Build a timetable first.') }
       ctx.setActivePanel('distribution')
       const v = await ctx.improve()
       ctx.addGeneratedTimetable(v)
-      return { ok: true, message: `✓ Yaxshilandi — o'qituvchi oynalari: ${v.stats.teacherGaps}. Yana takrorlab yanada kamaytirish mumkin.` }
+      return { ok: true, message: tri(`✓ Yaxshilandi — o'qituvchi oynalari: ${v.stats.teacherGaps}. Yana takrorlab yanada kamaytirish mumkin.`, `✓ Улучшено — окон у учителей: ${v.stats.teacherGaps}. Можно повторить, чтобы уменьшить ещё.`, `✓ Improved — teacher gaps: ${v.stats.teacherGaps}. Run again to reduce further.`) }
     },
   },
 
@@ -639,7 +662,7 @@ export const TOOLS: ToolDef[] = [
       const p = ctx.getProject()
       const entity = s(a.entity) as AnyEntity
       const cnt = listForEntity(p, entity).length
-      return { ok: true, message: `${titleCase(entityUz(entity, true))}: ${cnt} ta.` }
+      return { ok: true, message: tri(`${titleCase(entityUz(entity, true))}: ${cnt} ta.`, `${titleCase(entityUz(entity, true))}: ${cnt}.`, `${titleCase(entityUz(entity, true))}: ${cnt}.`) }
     },
   },
   {
@@ -650,9 +673,9 @@ export const TOOLS: ToolDef[] = [
       const p = ctx.getProject()
       const entity = s(a.entity) as AnyEntity
       const list = listForEntity(p, entity) as { fullName?: string; name?: string }[]
-      if (list.length === 0) return { ok: true, message: `Hali hech qanday ${entityUz(entity)} yo'q.` }
+      if (list.length === 0) return { ok: true, message: tri(`Hali hech qanday ${entityUz(entity)} yo'q.`, `Пока нет ни одной записи (${entityUz(entity)}).`, `No ${entityUz(entity)} yet.`) }
       const names = list.slice(0, 30).map((x) => x.fullName ?? x.name ?? '').join(', ')
-      const more = list.length > 30 ? ` …va yana ${list.length - 30} ta.` : ''
+      const more = list.length > 30 ? tri(` …va yana ${list.length - 30} ta.`, ` …и ещё ${list.length - 30}.`, ` …and ${list.length - 30} more.`) : ''
       return { ok: true, message: `${titleCase(entityUz(entity, true))} (${list.length}): ${names}.${more}`, navigate: panelForEntity(entity) }
     },
   },
@@ -663,9 +686,9 @@ export const TOOLS: ToolDef[] = [
     run: (a, ctx) => {
       const p = ctx.getProject()
       const t = findEntity(p.teachers, s(a.teacher))
-      if (!t) return { ok: false, message: `"${s(a.teacher)}" o'qituvchi topilmadi.` }
+      if (!t) return { ok: false, message: tri(`"${s(a.teacher)}" o'qituvchi topilmadi.`, `Учитель "${s(a.teacher)}" не найден.`, `Teacher "${s(a.teacher)}" not found.`) }
       const load = teacherLoad(t.id, p.lessons)
-      return { ok: true, message: `${t.short} yuklamasi: ${load} soat/hafta (norma: ${t.weeklyMax}).` }
+      return { ok: true, message: tri(`${t.short} yuklamasi: ${load} soat/hafta (norma: ${t.weeklyMax}).`, `Нагрузка ${t.short}: ${load} ч/нед (норма: ${t.weeklyMax}).`, `${t.short} load: ${load} h/week (limit: ${t.weeklyMax}).`) }
     },
   },
   {
@@ -674,10 +697,10 @@ export const TOOLS: ToolDef[] = [
     params: [],
     run: (_a, ctx) => {
       const p = ctx.getProject()
-      if (p.teachers.length === 0) return { ok: false, message: "Hali o'qituvchilar yo'q." }
+      if (p.teachers.length === 0) return { ok: false, message: tri("Hali o'qituvchilar yo'q.", 'Учителей пока нет.', 'No teachers yet.') }
       const ranked = p.teachers.map((t) => ({ t, load: teacherLoad(t.id, p.lessons) })).sort((x, y) => y.load - x.load)
       const top = ranked[0]
-      return { ok: true, message: `Eng band o'qituvchi: ${top.t.short} — ${top.load} soat/hafta.` }
+      return { ok: true, message: tri(`Eng band o'qituvchi: ${top.t.short} — ${top.load} soat/hafta.`, `Самый загруженный учитель: ${top.t.short} — ${top.load} ч/нед.`, `Busiest teacher: ${top.t.short} — ${top.load} h/week.`) }
     },
   },
   {
@@ -687,8 +710,8 @@ export const TOOLS: ToolDef[] = [
     run: (a, ctx) => {
       const p = ctx.getProject()
       const c = findEntity(p.classes, s(a.class))
-      if (!c) return { ok: false, message: `"${s(a.class)}" sinfi topilmadi.` }
-      return { ok: true, message: `${c.name} yuklamasi: ${classLoad(c.id, p.lessons)} soat/hafta.` }
+      if (!c) return { ok: false, message: tri(`"${s(a.class)}" sinfi topilmadi.`, `Класс "${s(a.class)}" не найден.`, `Class "${s(a.class)}" not found.`) }
+      return { ok: true, message: tri(`${c.name} yuklamasi: ${classLoad(c.id, p.lessons)} soat/hafta.`, `Нагрузка ${c.name}: ${classLoad(c.id, p.lessons)} ч/нед.`, `${c.name} load: ${classLoad(c.id, p.lessons)} h/week.`) }
     },
   },
   {
@@ -698,9 +721,9 @@ export const TOOLS: ToolDef[] = [
     run: (_a, ctx) => {
       const p = ctx.getProject()
       const v = currentVersion(p.timetables)
-      if (!v) return { ok: false, message: 'Hali jadval tuzilmagan.' }
+      if (!v) return { ok: false, message: tri('Hali jadval tuzilmagan.', 'Расписание ещё не составлено.', 'No timetable built yet.') }
       const total = v.stats.placed + v.stats.unplaced
-      return { ok: true, message: `Oxirgi jadval "${v.name}": ${v.stats.placed}/${total} dars joylashgan, qat'iy buzilish ${v.stats.hardViolations}, o'qituvchi oynalari ${v.stats.teacherGaps}, yumshoq jarima ${v.stats.softPenalty}.` }
+      return { ok: true, message: tri(`Oxirgi jadval "${v.name}": ${v.stats.placed}/${total} dars joylashgan, qat'iy buzilish ${v.stats.hardViolations}, o'qituvchi oynalari ${v.stats.teacherGaps}, yumshoq jarima ${v.stats.softPenalty}.`, `Последнее расписание "${v.name}": размещено ${v.stats.placed}/${total} уроков, жёстких нарушений ${v.stats.hardViolations}, окон у учителей ${v.stats.teacherGaps}, мягкий штраф ${v.stats.softPenalty}.`, `Latest timetable "${v.name}": ${v.stats.placed}/${total} lessons placed, hard violations ${v.stats.hardViolations}, teacher gaps ${v.stats.teacherGaps}, soft penalty ${v.stats.softPenalty}.`) }
     },
   },
 
@@ -709,7 +732,7 @@ export const TOOLS: ToolDef[] = [
     name: 'save_project',
     description: 'Loyihani faylga (.jadval) saqlaydi.',
     params: [],
-    run: async (_a, ctx) => { await ctx.saveProject(); ctx.markSaved(); return { ok: true, message: '✓ Loyiha faylga saqlandi.' } },
+    run: async (_a, ctx) => { await ctx.saveProject(); ctx.markSaved(); return { ok: true, message: tri('✓ Loyiha faylga saqlandi.', '✓ Проект сохранён в файл.', '✓ Project saved to file.') } },
   },
   {
     name: 'open_project',
@@ -717,8 +740,8 @@ export const TOOLS: ToolDef[] = [
     params: [],
     run: async (_a, ctx) => {
       const p = await ctx.openProject()
-      if (p) { ctx.setProject(p); return { ok: true, message: `✓ "${p.school.name || 'Loyiha'}" ochildi.` } }
-      return { ok: false, message: 'Fayl tanlanmadi.' }
+      if (p) { ctx.setProject(p); return { ok: true, message: tri(`✓ "${p.school.name || 'Loyiha'}" ochildi.`, `✓ "${p.school.name || 'Loyiha'}" открыт.`, `✓ "${p.school.name || 'Loyiha'}" opened.`) } }
+      return { ok: false, message: tri('Fayl tanlanmadi.', 'Файл не выбран.', 'No file selected.') }
     },
   },
   {
@@ -729,16 +752,16 @@ export const TOOLS: ToolDef[] = [
       const p = ctx.getProject()
       if (p.classes.length > 0 || p.teachers.length > 0 || p.lessons.length > 0) {
         const ok = await confirmAsync({
-          title: 'Yangi loyiha boshlansinmi?',
-          message: "Joriy loyiha o'rniga bo'sh loyiha ochiladi (zaxira nusxa avtomatik saqlanadi).",
-          confirmText: 'Ha, yangi loyiha',
+          title: tri('Yangi loyiha boshlansinmi?', 'Начать новый проект?', 'Start a new project?'),
+          message: tri("Joriy loyiha o'rniga bo'sh loyiha ochiladi (zaxira nusxa avtomatik saqlanadi).", 'Вместо текущего проекта будет открыт пустой проект (резервная копия сохранится автоматически).', 'A blank project will replace the current one (a backup is saved automatically).'),
+          confirmText: tri('Ha, yangi loyiha', 'Да, новый проект', 'Yes, new project'),
           tone: 'danger',
         })
-        if (!ok) return { ok: false, message: 'Bekor qilindi — joriy loyiha o‘zgarmadi.' }
+        if (!ok) return { ok: false, message: tri('Bekor qilindi — joriy loyiha o‘zgarmadi.', 'Отменено — текущий проект не изменён.', 'Cancelled — the current project is unchanged.') }
       }
       await ctx.backup().catch(() => {})
       ctx.newProject()
-      return { ok: true, message: '✓ Yangi loyiha boshlandi.', navigate: 'school' }
+      return { ok: true, message: tri('✓ Yangi loyiha boshlandi.', '✓ Новый проект начат.', '✓ New project started.'), navigate: 'school' }
     },
   },
   {
@@ -749,23 +772,23 @@ export const TOOLS: ToolDef[] = [
       const p = ctx.getProject()
       if (p.classes.length > 0 || p.teachers.length > 0 || p.lessons.length > 0) {
         const ok = await confirmAsync({
-          title: "Namuna ma'lumotlar yuklansinmi?",
-          message: "Joriy loyiha namuna ma'lumotlar bilan almashtiriladi (zaxira nusxa avtomatik saqlanadi).",
-          confirmText: 'Ha, yukla',
+          title: tri("Namuna ma'lumotlar yuklansinmi?", 'Загрузить демонстрационные данные?', 'Load sample data?'),
+          message: tri("Joriy loyiha namuna ma'lumotlar bilan almashtiriladi (zaxira nusxa avtomatik saqlanadi).", 'Текущий проект будет заменён демонстрационными данными (резервная копия сохранится автоматически).', 'The current project will be replaced with sample data (a backup is saved automatically).'),
+          confirmText: tri('Ha, yukla', 'Да, загрузить', 'Yes, load'),
           tone: 'danger',
         })
-        if (!ok) return { ok: false, message: 'Bekor qilindi — joriy loyiha o‘zgarmadi.' }
+        if (!ok) return { ok: false, message: tri('Bekor qilindi — joriy loyiha o‘zgarmadi.', 'Отменено — текущий проект не изменён.', 'Cancelled — the current project is unchanged.') }
         await ctx.backup().catch(() => {})
       }
       ctx.setProject(buildDemoProject())
-      return { ok: true, message: "✓ Namuna ma'lumotlar yuklandi.", navigate: 'dashboard' }
+      return { ok: true, message: tri("✓ Namuna ma'lumotlar yuklandi.", '✓ Демонстрационные данные загружены.', '✓ Sample data loaded.'), navigate: 'dashboard' }
     },
   },
   {
     name: 'backup',
     description: 'Hozirgi holatning rezerv nusxasini yaratadi.',
     params: [],
-    run: async (_a, ctx) => { await ctx.backup(); return { ok: true, message: '✓ Rezerv nusxa yaratildi.' } },
+    run: async (_a, ctx) => { await ctx.backup(); return { ok: true, message: tri('✓ Rezerv nusxa yaratildi.', '✓ Резервная копия создана.', '✓ Backup created.') } },
   },
   {
     name: 'export_data',
@@ -785,7 +808,7 @@ export const TOOLS: ToolDef[] = [
       const lang = s(a.lang).toLowerCase() as 'uz' | 'ru' | 'en'
       ctx.setLang(lang)
       const names = { uz: "O'zbek", ru: 'Русский', en: 'English' }
-      return { ok: true, message: `✓ Til: ${names[lang] ?? lang}` }
+      return { ok: true, message: tri(`✓ Til: ${names[lang] ?? lang}`, `✓ Язык: ${names[lang] ?? lang}`, `✓ Language: ${names[lang] ?? lang}`) }
     },
   },
   {
@@ -798,7 +821,7 @@ export const TOOLS: ToolDef[] = [
       if (/qorong|тёмн|темн|dark|night/.test(raw)) theme = 'dark'
       else if (/yorug|светл|light|oq/.test(raw)) theme = 'softgray'
       ctx.setTheme(theme)
-      return { ok: true, message: `✓ Mavzu: ${theme}` }
+      return { ok: true, message: tri(`✓ Mavzu: ${theme}`, `✓ Тема: ${theme}`, `✓ Theme: ${theme}`) }
     },
   },
   {
@@ -812,9 +835,9 @@ export const TOOLS: ToolDef[] = [
       const patch: Partial<Project['school']> = {}
       const nm = s(a.name); if (nm) patch.name = nm
       const wd = n(a.workDays); if (wd && wd >= 1 && wd <= 7) patch.workDays = wd
-      if (Object.keys(patch).length === 0) return { ok: false, message: 'Maktab nomi yoki ish kunlarini ayting.' }
+      if (Object.keys(patch).length === 0) return { ok: false, message: tri('Maktab nomi yoki ish kunlarini ayting.', 'Укажите название школы или число рабочих дней.', 'Please provide the school name or work days.') }
       ctx.updateSchool(patch)
-      return { ok: true, message: `✓ Maktab ma'lumoti yangilandi.`, navigate: 'school' }
+      return { ok: true, message: tri(`✓ Maktab ma'lumoti yangilandi.`, `✓ Данные школы обновлены.`, `✓ School details updated.`), navigate: 'school' }
     },
   },
   // ============ KUCHLI AMALLAR ============
@@ -829,14 +852,14 @@ export const TOOLS: ToolDef[] = [
     run: (a, ctx) => {
       const p = ctx.getProject()
       const t = findEntity(p.teachers, s(a.teacher))
-      if (!t) return { ok: false, message: `"${s(a.teacher)}" o'qituvchi topilmadi.` }
+      if (!t) return { ok: false, message: tri(`"${s(a.teacher)}" o'qituvchi topilmadi.`, `Учитель "${s(a.teacher)}" не найден.`, `Teacher "${s(a.teacher)}" not found.`) }
       const d = parseDay(s(a.day))
-      if (d == null) return { ok: false, message: 'Kunni aniq ayting (Dushanba..Shanba).' }
+      if (d == null) return { ok: false, message: tri('Kunni aniq ayting (Dushanba..Shanba).', 'Укажите день (Понедельник..Суббота).', 'Please specify the day (Monday..Saturday).') }
       // LLM `a.available` ni string ("false"/"true") qaytarishi mumkin — kuchli boolean coercion
       const available = a.available === false || a.available === 'false' || a.available === 0 || a.available === '0' ? false : true
       const avail = t.availability.map((row, i) => (i === d ? row.map(() => available) : row.slice()))
       ctx.updateTeacher(t.id, { availability: avail })
-      return { ok: true, message: `✓ ${t.short} — ${DAYS_UZ[d]} kuni ${available ? 'ishlaydi' : 'dars bermaydi'}.`, navigate: 'teachers' }
+      return { ok: true, message: tri(`✓ ${t.short} — ${dayName(d)} kuni ${available ? 'ishlaydi' : 'dars bermaydi'}.`, `✓ ${t.short} — ${dayName(d)}: ${available ? 'работает' : 'не ведёт уроки'}.`, `✓ ${t.short} — ${available ? 'works' : 'does not teach'} on ${dayName(d)}.`), navigate: 'teachers' }
     },
   },
   {
@@ -850,13 +873,13 @@ export const TOOLS: ToolDef[] = [
     run: (a, ctx) => {
       const p = ctx.getProject()
       const c = findEntity(p.classes, s(a.class))
-      if (!c) return { ok: false, message: `"${s(a.class)}" sinfi topilmadi.` }
+      if (!c) return { ok: false, message: tri(`"${s(a.class)}" sinfi topilmadi.`, `Класс "${s(a.class)}" не найден.`, `Class "${s(a.class)}" not found.`) }
       const d = parseDay(s(a.day))
-      if (d == null) return { ok: false, message: 'Kunni aniq ayting.' }
+      if (d == null) return { ok: false, message: tri('Kunni aniq ayting.', 'Укажите день.', 'Please specify the day.') }
       const available = a.available === false || a.available === 'false' || a.available === 0 || a.available === '0' ? false : true
       const avail = c.availability.map((row, i) => (i === d ? row.map(() => available) : row.slice()))
       ctx.updateClass(c.id, { availability: avail })
-      return { ok: true, message: `✓ ${c.name} — ${DAYS_UZ[d]} kuni ${available ? 'o\'qiydi' : 'dars yo\'q'}.`, navigate: 'classes' }
+      return { ok: true, message: tri(`✓ ${c.name} — ${dayName(d)} kuni ${available ? 'o\'qiydi' : 'dars yo\'q'}.`, `✓ ${c.name} — ${dayName(d)}: ${available ? 'учится' : 'уроков нет'}.`, `✓ ${c.name} — ${available ? 'has classes' : 'no classes'} on ${dayName(d)}.`), navigate: 'classes' }
     },
   },
   {
@@ -871,9 +894,9 @@ export const TOOLS: ToolDef[] = [
     run: (a, ctx) => {
       const p = ctx.getProject()
       const subj = findEntity(p.subjects, s(a.subject))
-      if (!subj) return { ok: false, message: `"${s(a.subject)}" fani topilmadi.` }
+      if (!subj) return { ok: false, message: tri(`"${s(a.subject)}" fani topilmadi.`, `Предмет "${s(a.subject)}" не найден.`, `Subject "${s(a.subject)}" not found.`) }
       const grade = n(a.grade)
-      if (!grade) return { ok: false, message: 'Sinf raqamini ayting.' }
+      if (!grade) return { ok: false, message: tri('Sinf raqamini ayting.', 'Укажите номер класса.', 'Please provide the grade number.') }
       const teacher = s(a.teacher) ? findEntity(p.teachers, s(a.teacher)) : null
       const hours = n(a.hours) ?? 1
       // Shu parallel sinflar: nomi "<grade>-" bilan boshlanadigan yoki raqami mos
@@ -881,7 +904,7 @@ export const TOOLS: ToolDef[] = [
         const m = /(\d+)/.exec(c.name)
         return m && Number(m[1]) === grade
       })
-      if (classes.length === 0) return { ok: false, message: `${grade}-sinflar topilmadi.` }
+      if (classes.length === 0) return { ok: false, message: tri(`${grade}-sinflar topilmadi.`, `Классы ${grade}-й параллели не найдены.`, `No grade ${grade} classes found.`) }
       const lessons: Lesson[] = classes.map((c) => {
         const l = newLesson(p.school)
         l.subjectId = subj.id; l.classIds = [c.id]; l.hoursPerWeek = hours
@@ -889,7 +912,7 @@ export const TOOLS: ToolDef[] = [
         return l
       })
       ctx.addMany('lessons', lessons)
-      return { ok: true, message: `✓ ${classes.length} ta ${grade}-sinfga "${subj.name}" (${hours} soat) qo'shildi.`, navigate: 'lessons' }
+      return { ok: true, message: tri(`✓ ${classes.length} ta ${grade}-sinfga "${subj.name}" (${hours} soat) qo'shildi.`, `✓ "${subj.name}" (${hours} ч) добавлен в ${classes.length} классов ${grade}-й параллели.`, `✓ "${subj.name}" (${hours} h) added to ${classes.length} grade-${grade} classes.`), navigate: 'lessons' }
     },
   },
   {
@@ -903,20 +926,20 @@ export const TOOLS: ToolDef[] = [
     run: (a, ctx) => {
       const p = ctx.getProject()
       const v = currentVersion(p.timetables)
-      if (!v || v.entries.length === 0) return { ok: false, message: 'Hali jadval tuzilmagan.' }
+      if (!v || v.entries.length === 0) return { ok: false, message: tri('Hali jadval tuzilmagan.', 'Расписание ещё не составлено.', 'No timetable built yet.') }
       const target = s(a.target) === 'teacher' ? 'teacher' : 'class'
       const list = target === 'teacher' ? p.teachers : p.classes
       const ent = findEntity(list as { id: string; fullName?: string; name?: string }[], s(a.name))
-      if (!ent) return { ok: false, message: `"${s(a.name)}" topilmadi.` }
+      if (!ent) return { ok: false, message: tri(`"${s(a.name)}" topilmadi.`, `"${s(a.name)}" не найден.`, `"${s(a.name)}" not found.`) }
       const dayFilter = s(a.day) ? parseDay(s(a.day)) : null
       let rows = entriesFor(v, target === 'teacher' ? 'teacherId' : 'classId', ent.id)
       if (dayFilter != null) rows = rows.filter((r) => r.day === dayFilter)
-      if (rows.length === 0) return { ok: true, message: `${ent.fullName ?? ent.name}: ${dayFilter != null ? DAYS_UZ[dayFilter] + ' kuni ' : ''}dars yo'q.` }
+      if (rows.length === 0) return { ok: true, message: tri(`${ent.fullName ?? ent.name}: ${dayFilter != null ? dayName(dayFilter) + ' kuni ' : ''}dars yo'q.`, `${ent.fullName ?? ent.name}: ${dayFilter != null ? dayName(dayFilter) + ' — ' : ''}уроков нет.`, `${ent.fullName ?? ent.name}: no lessons${dayFilter != null ? ' on ' + dayName(dayFilter) : ''}.`) }
       const subjName = (lid: string) => { const l = p.lessons.find((x) => x.id === lid); return l ? (p.subjects.find((su) => su.id === l.subjectId)?.short ?? '?') : '?' }
       const byDay: Record<number, string[]> = {}
       for (const r of rows) { (byDay[r.day] ??= []).push(`${r.slot}-${subjName(r.lessonId)}`) }
-      const parts = Object.entries(byDay).map(([d, items]) => `${DAYS_UZ[Number(d)]}: ${items.join(', ')}`)
-      return { ok: true, message: `${ent.fullName ?? ent.name} jadvali —\n${parts.join('\n')}` }
+      const parts = Object.entries(byDay).map(([d, items]) => `${dayName(Number(d))}: ${items.join(', ')}`)
+      return { ok: true, message: tri(`${ent.fullName ?? ent.name} jadvali —\n${parts.join('\n')}`, `Расписание ${ent.fullName ?? ent.name} —\n${parts.join('\n')}`, `${ent.fullName ?? ent.name} schedule —\n${parts.join('\n')}`) }
     },
   },
   {
@@ -930,7 +953,7 @@ export const TOOLS: ToolDef[] = [
       const p = ctx.getProject()
       const v = currentVersion(p.timetables)
       const d = parseDay(s(a.day)); const slot = n(a.slot)
-      if (d == null || !slot) return { ok: false, message: 'Kun va dars raqamini aniq ayting.' }
+      if (d == null || !slot) return { ok: false, message: tri('Kun va dars raqamini aniq ayting.', 'Укажите день и номер урока.', 'Please specify the day and lesson number.') }
       const busy = new Set<string>()
       for (const e of v?.entries ?? []) {
         if (e.day !== d || e.slot !== slot) continue
@@ -939,9 +962,9 @@ export const TOOLS: ToolDef[] = [
       }
       // Band bo'lmagan, shuningdek shu kun metodik kuni emas va ish vaqti yopiq emas
       const free = p.teachers.filter((t) => !busy.has(t.id) && teacherOffReason(t, d, slot) === null)
-      if (free.length === 0) return { ok: true, message: `${DAYS_UZ[d]} ${slot}-darsda hamma o'qituvchi band.` }
+      if (free.length === 0) return { ok: true, message: tri(`${dayName(d)} ${slot}-darsda hamma o'qituvchi band.`, `${dayName(d)}, урок ${slot}: все учителя заняты.`, `${dayName(d)}, lesson ${slot}: all teachers are busy.`) }
       const names = free.slice(0, 25).map((t) => t.short).join(', ')
-      return { ok: true, message: `${DAYS_UZ[d]} ${slot}-darsda bo'sh (${free.length}): ${names}${free.length > 25 ? '…' : ''}.` }
+      return { ok: true, message: tri(`${dayName(d)} ${slot}-darsda bo'sh (${free.length}): ${names}${free.length > 25 ? '…' : ''}.`, `${dayName(d)}, урок ${slot} — свободны (${free.length}): ${names}${free.length > 25 ? '…' : ''}.`, `${dayName(d)}, lesson ${slot} — free (${free.length}): ${names}${free.length > 25 ? '…' : ''}.`) }
     },
   },
   {
@@ -954,13 +977,13 @@ export const TOOLS: ToolDef[] = [
     run: (a, ctx) => {
       const p = ctx.getProject()
       const v = currentVersion(p.timetables)
-      if (!v || v.entries.length === 0) return { ok: false, message: 'Jadval tuzilmagan — almashtirishni hisoblab bo\'lmaydi.' }
+      if (!v || v.entries.length === 0) return { ok: false, message: tri('Jadval tuzilmagan — almashtirishni hisoblab bo\'lmaydi.', 'Расписание не составлено — замену рассчитать нельзя.', 'No timetable built — cannot compute substitutions.') }
       const t = findEntity(p.teachers, s(a.teacher))
-      if (!t) return { ok: false, message: `"${s(a.teacher)}" o'qituvchi topilmadi.` }
+      if (!t) return { ok: false, message: tri(`"${s(a.teacher)}" o'qituvchi topilmadi.`, `Учитель "${s(a.teacher)}" не найден.`, `Teacher "${s(a.teacher)}" not found.`) }
       const d = parseDay(s(a.day))
-      if (d == null) return { ok: false, message: 'Kunni ayting.' }
+      if (d == null) return { ok: false, message: tri('Kunni ayting.', 'Укажите день.', 'Please specify the day.') }
       const lessons = v.entries.filter((e) => e.teacherId === t.id && e.day === d).sort((x, y) => x.slot - y.slot)
-      if (lessons.length === 0) return { ok: true, message: `${t.short}ning ${DAYS_UZ[d]} kuni darsi yo'q.` }
+      if (lessons.length === 0) return { ok: true, message: tri(`${t.short}ning ${dayName(d)} kuni darsi yo'q.`, `${dayName(d)}: у ${t.short} нет уроков.`, `${t.short} has no lessons on ${dayName(d)}.`) }
       const subjOf = (lid: string) => { const l = p.lessons.find((x) => x.id === lid); return l ? { subjId: l.subjectId, name: p.subjects.find((su) => su.id === l.subjectId)?.short ?? '?' } : null }
       const out: string[] = []
       for (const e of lessons) {
@@ -974,10 +997,10 @@ export const TOOLS: ToolDef[] = [
         const cands = p.teachers.filter(
           (c) => c.id !== t.id && !busy.has(c.id) && teacherOffReason(c, d, e.slot) === null && (!sub || c.subjectIds.includes(sub.subjId)),
         )
-        const best = cands.slice(0, 3).map((c) => c.short).join(', ') || 'mos o\'rinbosar yo\'q'
-        out.push(`${e.slot}-dars (${sub?.name ?? '?'}): ${best}`)
+        const best = cands.slice(0, 3).map((c) => c.short).join(', ') || tri('mos o\'rinbosar yo\'q', 'подходящей замены нет', 'no suitable substitute')
+        out.push(tri(`${e.slot}-dars (${sub?.name ?? '?'}): ${best}`, `Урок ${e.slot} (${sub?.name ?? '?'}): ${best}`, `Lesson ${e.slot} (${sub?.name ?? '?'}): ${best}`))
       }
-      return { ok: true, message: `${t.short} o'rniga (${DAYS_UZ[d]}):\n${out.join('\n')}`, navigate: 'substitution' }
+      return { ok: true, message: tri(`${t.short} o'rniga (${dayName(d)}):\n${out.join('\n')}`, `Вместо ${t.short} (${dayName(d)}):\n${out.join('\n')}`, `Substitutes for ${t.short} (${dayName(d)}):\n${out.join('\n')}`), navigate: 'substitution' }
     },
   },
   {
@@ -987,10 +1010,10 @@ export const TOOLS: ToolDef[] = [
     run: (_a, ctx) => {
       const p = ctx.getProject()
       const v = currentVersion(p.timetables)
-      if (!v) return { ok: false, message: 'Jadval tuzilmagan.' }
+      if (!v) return { ok: false, message: tri('Jadval tuzilmagan.', 'Расписание не составлено.', 'No timetable built.') }
       const hv = countHardViolations(v.entries)
-      if (hv === 0) return { ok: true, message: '✓ Jadvalda qat\'iy to\'qnashuv yo\'q — toza.' }
-      return { ok: true, message: `⚠ Jadvalda ${hv} ta qat'iy to'qnashuv bor. Konfliktlar bo'limida batafsil ko'ring.`, navigate: 'conflicts' }
+      if (hv === 0) return { ok: true, message: tri('✓ Jadvalda qat\'iy to\'qnashuv yo\'q — toza.', '✓ Жёстких конфликтов в расписании нет — чисто.', '✓ No hard conflicts in the timetable — clean.') }
+      return { ok: true, message: tri(`⚠ Jadvalda ${hv} ta qat'iy to'qnashuv bor. Konfliktlar bo'limida batafsil ko'ring.`, `⚠ В расписании ${hv} жёстких конфликтов. Подробнее — в разделе «Конфликты».`, `⚠ The timetable has ${hv} hard conflicts. See the Conflicts section for details.`), navigate: 'conflicts' }
     },
   },
   {
@@ -1000,16 +1023,16 @@ export const TOOLS: ToolDef[] = [
     run: async (_a, ctx) => {
       const p = ctx.getProject()
       const v = currentVersion(p.timetables)
-      if (!v) return { ok: false, message: 'O\'chiriladigan jadval yo\'q.' }
+      if (!v) return { ok: false, message: tri('O\'chiriladigan jadval yo\'q.', 'Нет расписания для удаления.', 'No timetable to delete.') }
       const ok = await confirmAsync({
-        title: 'Jadval tozalansinmi?',
-        message: `"${v.name}" jadvali o'chiriladi.`,
-        confirmText: "Ha, o'chir",
+        title: tri('Jadval tozalansinmi?', 'Очистить расписание?', 'Clear the timetable?'),
+        message: tri(`"${v.name}" jadvali o'chiriladi.`, `Расписание "${v.name}" будет удалено.`, `Timetable "${v.name}" will be deleted.`),
+        confirmText: tri("Ha, o'chir", 'Да, удалить', 'Yes, delete'),
         tone: 'danger',
       })
-      if (!ok) return { ok: false, message: 'Bekor qilindi — jadval o‘zgarmadi.' }
+      if (!ok) return { ok: false, message: tri('Bekor qilindi — jadval o‘zgarmadi.', 'Отменено — расписание не изменено.', 'Cancelled — the timetable is unchanged.') }
       ctx.removeTimetable(v.id)
-      return { ok: true, message: `✓ "${v.name}" jadvali o'chirildi.` }
+      return { ok: true, message: tri(`✓ "${v.name}" jadvali o'chirildi.`, `✓ Расписание "${v.name}" удалено.`, `✓ Timetable "${v.name}" deleted.`) }
     },
   },
   {
@@ -1023,9 +1046,9 @@ export const TOOLS: ToolDef[] = [
       const patch: Partial<Project['school']> = {}
       const lm = n(a.lessonMin); if (lm) patch.lessonMin = lm
       const bm = n(a.breakMin); if (bm != null) patch.breakMin = bm
-      if (Object.keys(patch).length === 0) return { ok: false, message: 'Dars yoki tanaffus daqiqasini ayting.' }
+      if (Object.keys(patch).length === 0) return { ok: false, message: tri('Dars yoki tanaffus daqiqasini ayting.', 'Укажите длительность урока или перемены (мин).', 'Please provide the lesson or break duration (min).') }
       ctx.updateSchool(patch)
-      return { ok: true, message: '✓ Qo\'ng\'iroq jadvali yangilandi.', navigate: 'school' }
+      return { ok: true, message: tri('✓ Qo\'ng\'iroq jadvali yangilandi.', '✓ Расписание звонков обновлено.', '✓ Bell schedule updated.'), navigate: 'school' }
     },
   },
   {
@@ -1035,7 +1058,7 @@ export const TOOLS: ToolDef[] = [
     run: (a, ctx) => {
       const panel = s(a.panel)
       ctx.setActivePanel(panel)
-      return { ok: true, message: `✓ Ochildi: ${panel}` }
+      return { ok: true, message: tri(`✓ Ochildi: ${panel}`, `✓ Открыто: ${panel}`, `✓ Opened: ${panel}`) }
     },
   },
   // ============ JADVAL TAHLILI (yangi, 2026-10-10) ============
@@ -1047,19 +1070,19 @@ export const TOOLS: ToolDef[] = [
       const { validateProject } = await import('@/engine/validate')
       const p = ctx.getProject()
       const r = validateProject(p)
-      if (r.ok) return { ok: true, message: '✓ Loyiha tayyor. Hech qanday muammo yo‘q — jadval muvaffaqiyatli tuziladi.' }
+      if (r.ok) return { ok: true, message: tri('✓ Loyiha tayyor. Hech qanday muammo yo‘q — jadval muvaffaqiyatli tuziladi.', '✓ Проект готов. Проблем нет — расписание будет составлено успешно.', '✓ Project is ready. No issues — the timetable will build successfully.') }
       const lines: string[] = [r.summary, '']
       const errors = r.issues.filter((i) => i.severity === 'error')
       const warnings = r.issues.filter((i) => i.severity === 'warning')
       if (errors.length) {
-        lines.push('❌ XATOLAR:')
+        lines.push(tri('❌ XATOLAR:', '❌ ОШИБКИ:', '❌ ERRORS:'))
         errors.slice(0, 8).forEach((i) => {
           lines.push(`• ${i.message}${i.hint ? ` → ${i.hint}` : ''}`)
         })
-        if (errors.length > 8) lines.push(`  ... va yana ${errors.length - 8} ta`)
+        if (errors.length > 8) lines.push(tri(`  ... va yana ${errors.length - 8} ta`, `  ... и ещё ${errors.length - 8}`, `  ... and ${errors.length - 8} more`))
       }
       if (warnings.length) {
-        lines.push('', '⚠ Ogohlantirishlar:')
+        lines.push('', tri('⚠ Ogohlantirishlar:', '⚠ Предупреждения:', '⚠ Warnings:'))
         warnings.slice(0, 5).forEach((i) => {
           lines.push(`• ${i.message}${i.hint ? ` → ${i.hint}` : ''}`)
         })
@@ -1075,24 +1098,24 @@ export const TOOLS: ToolDef[] = [
       const p = ctx.getProject()
       const working = p.timetables.find((t) => t.name === 'Ishchi jadval') ?? currentVersion(p.timetables)
       if (!working || working.entries.length === 0) {
-        return { ok: false, message: 'Hali jadval tuzilmagan. "Jadval tuz" buyrug‘ini ishlating yoki Taqsimot → Avtomatik tugmasini bosing.' }
+        return { ok: false, message: tri('Hali jadval tuzilmagan. "Jadval tuz" buyrug‘ini ishlating yoki Taqsimot → Avtomatik tugmasini bosing.', 'Расписание ещё не составлено. Используйте команду «Составь расписание» или нажмите Распределение → Автоматически.', 'No timetable built yet. Use the "Build timetable" command or press Distribution → Automatic.') }
       }
       const st = working.stats
       const totalLessons = p.lessons.reduce((a, l) => a + l.hoursPerWeek * Math.max(1, l.classIds.length), 0)
       const placedPct = Math.round((st.placed / Math.max(1, totalLessons)) * 100)
       const lines = [
-        `📅 Joriy jadval: "${working.name}"`,
+        tri(`📅 Joriy jadval: "${working.name}"`, `📅 Текущее расписание: "${working.name}"`, `📅 Current timetable: "${working.name}"`),
         '',
-        `• Joylashtirilgan: ${st.placed} / ${totalLessons} (${placedPct}%)`,
-        `• Qolgan: ${st.unplaced || 0}`,
-        `• Qattiq konfliktlar: ${st.hardViolations || 0}`,
-        `• O'qituvchi oynalari (bo'shliqlar): ${st.teacherGaps || 0}`,
-        `• Yumshoq jarima: ${st.softPenalty || 0}`,
+        tri(`• Joylashtirilgan: ${st.placed} / ${totalLessons} (${placedPct}%)`, `• Размещено: ${st.placed} / ${totalLessons} (${placedPct}%)`, `• Placed: ${st.placed} / ${totalLessons} (${placedPct}%)`),
+        tri(`• Qolgan: ${st.unplaced || 0}`, `• Осталось: ${st.unplaced || 0}`, `• Remaining: ${st.unplaced || 0}`),
+        tri(`• Qattiq konfliktlar: ${st.hardViolations || 0}`, `• Жёсткие конфликты: ${st.hardViolations || 0}`, `• Hard conflicts: ${st.hardViolations || 0}`),
+        tri(`• O'qituvchi oynalari (bo'shliqlar): ${st.teacherGaps || 0}`, `• Окна у учителей (пробелы): ${st.teacherGaps || 0}`, `• Teacher gaps: ${st.teacherGaps || 0}`),
+        tri(`• Yumshoq jarima: ${st.softPenalty || 0}`, `• Мягкий штраф: ${st.softPenalty || 0}`, `• Soft penalty: ${st.softPenalty || 0}`),
       ]
       if (st.unplaced > 0) {
-        lines.push('', '⚠ Darslar qolgan — "diagnose_unplaced" buyrug‘ini ishlating sabablarini bilish uchun.')
+        lines.push('', tri('⚠ Darslar qolgan — "diagnose_unplaced" buyrug‘ini ishlating sabablarini bilish uchun.', '⚠ Остались уроки — используйте команду "diagnose_unplaced", чтобы узнать причины.', '⚠ Some lessons remain — use the "diagnose_unplaced" command to see the reasons.'))
       } else {
-        lines.push('', '✓ Barcha darslar joylashtirilgan!')
+        lines.push('', tri('✓ Barcha darslar joylashtirilgan!', '✓ Все уроки размещены!', '✓ All lessons placed!'))
       }
       return { ok: true, message: lines.join('\n') }
     },
@@ -1108,7 +1131,7 @@ export const TOOLS: ToolDef[] = [
       if (v.willFail) {
         return {
           ok: false,
-          message: 'Loyihada xato bor:\n' + v.issues
+          message: tri('Loyihada xato bor:\n', 'В проекте есть ошибки:\n', 'The project has errors:\n') + v.issues
             .filter((i) => i.severity === 'error')
             .slice(0, 5)
             .map((i) => `• ${i.message}${i.hint ? ` → ${i.hint}` : ''}`)
@@ -1118,21 +1141,21 @@ export const TOOLS: ToolDef[] = [
       // Loyiha xatosi yo'q, lekin unplaced qolgan bo'lsa — joylashtirish qiyinligi
       const working = p.timetables.find((t) => t.name === 'Ishchi jadval') ?? currentVersion(p.timetables)
       if (!working || working.stats.unplaced === 0) {
-        return { ok: true, message: 'Hamma darslar joylashgan — hech qanday muammo yo‘q.' }
+        return { ok: true, message: tri('Hamma darslar joylashgan — hech qanday muammo yo‘q.', 'Все уроки размещены — проблем нет.', 'All lessons are placed — no issues.') }
       }
       // Taxminiy sabablar
       const reasons: string[] = []
       const totalLesson = p.lessons.reduce((a, l) => a + l.hoursPerWeek * Math.max(1, l.classIds.length), 0)
       const totalCap = p.teachers.reduce((a, t) => a + (t.weeklyMax > 0 ? t.weeklyMax : 24), 0)
       if (totalLesson > totalCap) {
-        reasons.push(`O'qituvchi haftalik maksimumlari jami ${totalCap} soat, lekin ${totalLesson} soat kerak. Yangi o'qituvchi qo'shing.`)
+        reasons.push(tri(`O'qituvchi haftalik maksimumlari jami ${totalCap} soat, lekin ${totalLesson} soat kerak. Yangi o'qituvchi qo'shing.`, `Суммарный недельный максимум учителей — ${totalCap} ч, а требуется ${totalLesson} ч. Добавьте нового учителя.`, `Teachers' weekly limits total ${totalCap} h, but ${totalLesson} h are needed. Add a new teacher.`))
       }
       for (const t of p.teachers) {
         const assigned = p.lessons
           .filter((l) => l.teacher1Id === t.id || l.teacher2Id === t.id)
           .reduce((a, l) => a + l.hoursPerWeek, 0)
         if (t.weeklyMax > 0 && assigned > t.weeklyMax) {
-          reasons.push(`${t.fullName}: ${assigned} soat tayinlangan, ${t.weeklyMax} soat ruxsat → cheklov sabab bir qism tushib qoladi`)
+          reasons.push(tri(`${t.fullName}: ${assigned} soat tayinlangan, ${t.weeklyMax} soat ruxsat → cheklov sabab bir qism tushib qoladi`, `${t.fullName}: назначено ${assigned} ч при лимите ${t.weeklyMax} ч → из-за ограничения часть уроков выпадет`, `${t.fullName}: ${assigned} h assigned, ${t.weeklyMax} h allowed → some lessons will be dropped due to the limit`))
         }
       }
       // O'qituvchining ishlaydigan kunlari/vaqti yuklamaga yetmasa — aniq o'qituvchi, kunlar va yetishmayotgan soat
@@ -1142,12 +1165,12 @@ export const TOOLS: ToolDef[] = [
         }
       }
       if (reasons.length === 0) {
-        reasons.push("Dars joylashishi uchun yetarli slot bor, lekin cheklovlar (metodik kun, availability grid, consecutive) bir-biri bilan konflikt bo'ldi. 'Yaxshilash' tugmasi yoki ko'proq urinish bilan qayta tuzing.")
+        reasons.push(tri("Dars joylashishi uchun yetarli slot bor, lekin cheklovlar (metodik kun, availability grid, consecutive) bir-biri bilan konflikt bo'ldi. 'Yaxshilash' tugmasi yoki ko'proq urinish bilan qayta tuzing.", "Слотов для уроков достаточно, но ограничения (методические дни, сетка доступности, парные уроки) конфликтуют между собой. Пересоберите расписание кнопкой 'Улучшить' или с большим числом попыток.", "There are enough slots, but constraints (methodical days, availability grid, consecutive lessons) conflict with each other. Rebuild with the 'Improve' button or more restarts."))
       }
       return {
         ok: true,
         message:
-          `${working.stats.unplaced} ta dars joylashmay qoldi. Sabablari:\n` +
+          tri(`${working.stats.unplaced} ta dars joylashmay qoldi. Sabablari:\n`, `Не размещено уроков: ${working.stats.unplaced}. Причины:\n`, `${working.stats.unplaced} lessons could not be placed. Reasons:\n`) +
           reasons.map((r) => '• ' + r).join('\n'),
       }
     },
@@ -1161,9 +1184,9 @@ export const TOOLS: ToolDef[] = [
       const r = validateProject(ctx.getProject())
       const hints = r.issues.filter((i) => i.hint).map((i) => `• ${i.hint}`)
       if (hints.length === 0) {
-        return { ok: true, message: '✓ Loyihada hech qanday muammo yo‘q — birorta maslahat ham yo‘q.' }
+        return { ok: true, message: tri('✓ Loyihada hech qanday muammo yo‘q — birorta maslahat ham yo‘q.', '✓ В проекте нет проблем — советов нет.', '✓ No issues in the project — no suggestions.') }
       }
-      return { ok: true, message: 'Maslahatlar:\n' + hints.slice(0, 10).join('\n') }
+      return { ok: true, message: tri('Maslahatlar:\n', 'Советы:\n', 'Suggestions:\n') + hints.slice(0, 10).join('\n') }
     },
   },
 ]

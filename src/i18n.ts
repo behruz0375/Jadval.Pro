@@ -952,6 +952,48 @@ export function tr(lang: Lang, key: string): string {
   return DICT[lang][key] ?? key
 }
 
+/** AI yordamchi xabarlari uchun: joriy tilga qarab uchta tayyor matndan birini tanlaydi.
+ *  Interpolyatsiyali (`${...}`) xabarlar DICT kalitiga sig'maydi — shuning uchun uchala til inline yoziladi.
+ *  React tashqarisida (tool/NLU) ishlatiladi, store'dan to'g'ridan-to'g'ri o'qiydi. */
+export function tri(uz: string, ru: string, en: string): string {
+  const lang = useLang.getState().lang
+  return lang === 'ru' ? ru : lang === 'en' ? en : uz
+}
+
+const DAYS_BY_LANG: Record<Lang, string[]> = {
+  uz: ['Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba'],
+  ru: ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'],
+  en: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+}
+
+/** Kun nomi joriy tilda (0 = dushanba). AI chat javoblarida ishlatiladi. */
+export function dayName(i: number): string {
+  return DAYS_BY_LANG[useLang.getState().lang][i] ?? ''
+}
+
+/** "Dushanba kuni" / "в понедельник" / "on Monday" — gap ichida kunni ko'rsatish (ruscha kelishik: «в среду», «во вторник»). */
+export function dayOn(i: number): string {
+  const lang = useLang.getState().lang
+  if (lang === 'ru') return ['в понедельник', 'во вторник', 'в среду', 'в четверг', 'в пятницу', 'в субботу'][i] ?? ''
+  if (lang === 'en') return `on ${DAYS_BY_LANG.en[i] ?? ''}`
+  return `${DAYS_BY_LANG.uz[i] ?? ''} kuni`
+}
+
+/** Ruscha son bilan kelishish: 1 класс · 2–4 класса · 5+ классов (11–19 — «классов»). */
+export function ruPlural(n: number, one: string, few: string, many: string): string {
+  const a = Math.abs(n) % 100
+  const b = a % 10
+  if (a > 10 && a < 20) return many
+  if (b === 1) return one
+  if (b >= 2 && b <= 4) return few
+  return many
+}
+
+/** Inglizcha ko'plik: 1 class · 2 classes. */
+export function enPlural(n: number, one: string, many: string): string {
+  return Math.abs(n) === 1 ? one : many
+}
+
 /** Komponentlarda: const t = useT(); t('Sozlamalar') */
 export function useT() {
   const lang = useLang((s) => s.lang)

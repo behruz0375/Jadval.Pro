@@ -15,8 +15,9 @@ import {
   PROVIDER_MODELS, PROVIDER_INFO, HAS_BUILTIN_PROXY,
   type LLMConfig, type Provider,
 } from './llm'
-import { useLang } from '@/i18n'
+import { useLang, tri } from '@/i18n'
 import { useUI } from '@/store/ui'
+import { useProject } from '@/store/project'
 import { cx } from '@/utils'
 import { Modal } from '@/components/Modal'
 import { Field } from '@/components/Field'
@@ -111,14 +112,14 @@ export function AIAssistantPage() {
     // "to'xtat" — generatsiyani to'xtatish
     if (generating && /\b(to'xtat|toxtat|stop|останови|прерв)\b/i.test(t)) {
       stopGeneration(); setGenerating(false)
-      pushAI("✓ To'xtatildi.", true)
+      pushAI(tri("✓ To'xtatildi.", '✓ Остановлено.', '✓ Stopped.'), true)
       setRobotState('idle')
       setBusy(false)
       return
     }
 
     // Local intent (help/greeting/clear) — har ikki rejimda ham tez javob
-    const quick = parseCommand(t)
+    const quick = parseCommand(t, useProject.getState().project)
     if (quick.type === 'local') {
       handleLocal(quick.intent.kind)
       setRobotState(quick.intent.kind === 'greeting' || quick.intent.kind === 'thanks' ? 'happy' : 'idle')
@@ -137,11 +138,12 @@ export function AIAssistantPage() {
     }
 
     // ======== GIBRID-TEZKOR rejim ========
-    const offlineUnderstood = quick.type === 'tool'
-    const isGen = quick.type === 'tool' && (quick.call.name === 'generate_timetable' || quick.call.name === 'improve_timetable')
+    const offlineUnderstood = quick.type === 'tool' || quick.type === 'nlu'
+    const isGenName = (n: string) => n === 'generate_timetable' || n === 'improve_timetable'
+    const isGen = (quick.type === 'tool' && isGenName(quick.call.name)) || (quick.type === 'nlu' && quick.calls.some((c) => isGenName(c.name)))
 
     if (offlineUnderstood || !llmOn) {
-      if (isGen) { setGenerating(true); pushAI('Jadval tuzilmoqda… (to\'xtatish uchun "to\'xtat" deb yozing)', true) }
+      if (isGen) { setGenerating(true); pushAI(tri('Jadval tuzilmoqda… (to\'xtatish uchun "to\'xtat" deb yozing)', 'Составляется расписание… (чтобы прервать, напишите "останови")', 'Generating the timetable… (type "stop" to cancel)'), true) }
       const outcome = await runOffline(t)
       setGenerating(false)
       if (outcome.local) {
@@ -151,7 +153,7 @@ export function AIAssistantPage() {
         return
       }
       pushAI(outcome.message, outcome.ok)
-      setRobotState(outcome.ok ? 'happy' : outcome.message.includes('tushunolmadim') || outcome.message.includes('topilmadi') ? 'confused' : 'error')
+      setRobotState(outcome.ok ? 'happy' : outcome.message.includes('tushunolmadim') || outcome.message.includes('topilmadi') || outcome.message.includes('не понял') || outcome.message.includes('не найден') || outcome.message.includes('Не найден') || outcome.message.includes("didn't understand") || outcome.message.includes('not found') || outcome.message.includes('Not found') ? 'confused' : 'error')
       if (ttsOn && outcome.message) speak(outcome.message, ttsLang(lang))
       setBusy(false)
       setTimeout(() => setRobotState('idle'), 4000)
@@ -171,9 +173,9 @@ export function AIAssistantPage() {
 
     // LLM muvaffaqiyatsiz
     if (!outcome.ok) {
-      const isTransient = /limit|tugadi|429|quota|503|502|504|internet|ulanib|timeout|vaqt tugadi|server xatosi/i.test(outcome.message)
+      const isTransient = /limit|tugadi|429|quota|503|502|504|internet|ulanib|timeout|vaqt tugadi|server xatosi|время ожидания|не удалось подключ|подключиться|timed out|could not connect|did not respond|не ответил|исчерпан|ошибка сервера|server error/i.test(outcome.message)
       if (isTransient) {
-        pushAI(`⚠ ${outcome.message}\n\n💡 Offline NLU ga o'tdim, buyruqni o'zim tushunib bajaraman…`, undefined)
+        pushAI(tri(`⚠ ${outcome.message}\n\n💡 Offline NLU ga o'tdim, buyruqni o'zim tushunib bajaraman…`, `⚠ ${outcome.message}\n\n💡 Переключился на офлайн-NLU, сам пойму и выполню команду…`, `⚠ ${outcome.message}\n\n💡 Switched to offline NLU, I'll understand and run the command myself…`), undefined)
       }
       const fallback = await runOffline(t)
       if (fallback.local) { handleLocal(fallback.local); setRobotState('idle'); setBusy(false); return }
@@ -195,7 +197,7 @@ export function AIAssistantPage() {
     if (kind === 'clear') { clearHistory(); resetChat(welcomeMsg(lang)); return }
     if (kind === 'greeting') { pushAI(greet(lang), true); return }
     if (kind === 'thanks') { pushAI(lang === 'ru' ? 'Пожалуйста!' : lang === 'en' ? "You're welcome!" : 'Arzimaydi!', true); return }
-    if (kind === 'undo') { useUI.getState().back(); pushAI('✓ Orqaga qaytdim.', true); return }
+    if (kind === 'undo') { useUI.getState().back(); pushAI(tri('✓ Orqaga qaytdim.', '✓ Вернулся назад.', '✓ Went back.'), true); return }
     if (kind === 'help') {
       const samples = lang === 'ru' ? SAMPLES_RU : lang === 'en' ? SAMPLES_EN : SAMPLES_UZ
       const head = lang === 'ru' ? 'Я умею (примеры):' : lang === 'en' ? 'I can (examples):' : 'Men quyidagilarni qila olaman (namuna):'
@@ -203,6 +205,32 @@ export function AIAssistantPage() {
         ? (lang === 'ru' ? '\n\n💡 Умный режим включён — пишите свободно, любыми словами.' : lang === 'en' ? '\n\n💡 Smart mode is on — write freely in natural language.' : "\n\n💡 Aqlli rejim yoqilgan — erkin, istalgan so'z bilan yozing.")
         : (lang === 'ru' ? '\n\n💡 Включите умный режим (ключ API) для свободного языка.' : lang === 'en' ? '\n\n💡 Enable smart mode (API key) for free-form language.' : "\n\n💡 To'liq erkin til uchun Sozlamalardan AI kalitini ulang.")
       pushAI(head + '\n• ' + samples.join('\n• ') + tail, true)
+    }
+  }
+
+  // voice.ts faqat o'zbekcha matn qaytaradi — ru/en rejimda shu yerda tarjima qilamiz
+  const voiceErr = (code: string): string => {
+    switch (code) {
+      case 'not-allowed':
+      case 'denied':
+      case 'service-not-allowed':
+        return tri(voiceErrorMessage(code),
+          'Нет доступа к микрофону. Нажмите значок 🔒 в адресной строке браузера, разрешите микрофон и повторите. (Во встроенном окне просмотра Claude микрофон заблокирован — откройте в обычном браузере.)',
+          'Microphone access is denied. Click the 🔒 icon in the browser address bar, allow the microphone and try again. (The microphone is blocked inside Claude\'s preview window — open it in a regular browser.)')
+      case 'audio-capture':
+        return tri(voiceErrorMessage(code), 'Микрофон не найден. Проверьте, что микрофон подключён к устройству.', 'No microphone found. Check that a microphone is connected to your device.')
+      case 'language-not-supported':
+        return tri(voiceErrorMessage(code), 'Этот язык не поддерживается для распознавания речи. Попробуйте русский или английский.', 'This language is not supported for speech recognition. Try Russian or English.')
+      case 'network':
+        return tri(voiceErrorMessage(code), 'Для распознавания речи нужен интернет (служба браузера). Проверьте соединение.', 'Speech recognition needs an internet connection (browser service). Check your connection.')
+      case 'not-supported':
+        return tri(voiceErrorMessage(code), 'Ваш браузер не поддерживает распознавание речи. Попробуйте Chrome или Edge.', 'Your browser does not support speech recognition. Try Chrome or Edge.')
+      case 'unavailable':
+        return tri(voiceErrorMessage(code), 'Микрофон недоступен или заблокирован.', 'The microphone is unavailable or blocked.')
+      case 'no-speech':
+        return tri(voiceErrorMessage(code), 'Голос не слышен. Говорите в микрофон.', 'No speech detected. Speak into the microphone.')
+      default:
+        return tri(voiceErrorMessage(code), `Ошибка распознавания речи: ${code}`, `Speech recognition error: ${code}`)
     }
   }
 
@@ -218,11 +246,11 @@ export function AIAssistantPage() {
         // Til qo'llab-quvvatlanmasa — rus, keyin ingliz tiliga tushamiz
         if (err === 'language-not-supported' && !triedFallback) {
           const next = recLang === 'uz-UZ' ? 'ru-RU' : 'en-US'
-          pushAI(`"${recLang}" ovozda yo'q — ${next} bilan sinayapman…`, undefined)
+          pushAI(tri(`"${recLang}" ovozda yo'q — ${next} bilan sinayapman…`, `"${recLang}" не поддерживается для распознавания речи — пробую ${next}…`, `"${recLang}" is not available for voice — trying ${next}…`), undefined)
           startRecognition(next, true)
           return
         }
-        if (err !== 'no-speech') pushAI(voiceErrorMessage(err), false)
+        if (err !== 'no-speech') pushAI(voiceErr(err), false)
       },
       onStart: () => setListening(true),
       onEnd: () => setListening(false),
@@ -231,11 +259,11 @@ export function AIAssistantPage() {
 
   const toggleListen = async () => {
     if (listening) { stopListeningRef.current?.(); setListening(false); setRobotState('idle'); return }
-    if (!isVoiceSupported()) { pushAI(voiceErrorMessage('not-supported'), false); setRobotState('error'); return }
+    if (!isVoiceSupported()) { pushAI(voiceErr('not-supported'), false); setRobotState('error'); return }
     // Avval mikrofon ruxsatini so'raymiz — brauzer ruxsat oynasini chiqaradi
     const perm = await requestMicPermission()
-    if (perm === 'denied') { pushAI(voiceErrorMessage('not-allowed'), false); return }
-    if (perm === 'unavailable') { pushAI(voiceErrorMessage('audio-capture'), false); return }
+    if (perm === 'denied') { pushAI(voiceErr('not-allowed'), false); return }
+    if (perm === 'unavailable') { pushAI(voiceErr('audio-capture'), false); return }
     startRecognition(ttsLang(lang))
   }
 
@@ -245,8 +273,8 @@ export function AIAssistantPage() {
     const pName = PROVIDER_INFO[provider].label
     const hasAccess = provider === 'proxy' ? HAS_BUILTIN_PROXY : !!apiKey.trim()
     pushAI(hasAccess
-      ? `✓ Aqlli rejim yoqildi (${pName}) — endi erkin, istalgan so'z bilan yozishingiz mumkin.`
-      : '✓ Sozlamalar saqlandi. (Offline rejim)', true)
+      ? tri(`✓ Aqlli rejim yoqildi (${pName}) — endi erkin, istalgan so'z bilan yozishingiz mumkin.`, `✓ Умный режим включён (${pName}) — теперь можно писать свободно, любыми словами.`, `✓ Smart mode is on (${pName}) — you can now write freely in your own words.`)
+      : tri('✓ Sozlamalar saqlandi. (Offline rejim)', '✓ Настройки сохранены. (Офлайн-режим)', '✓ Settings saved. (Offline mode)'), true)
   }
 
   const samples = lang === 'ru' ? SAMPLES_RU : lang === 'en' ? SAMPLES_EN : SAMPLES_UZ
@@ -260,10 +288,10 @@ export function AIAssistantPage() {
         </div>
         <div className="min-w-0 flex-1">
           <h1 className="flex items-center gap-2 font-bold">
-            {lang === 'ru' ? 'AI ассистент' : lang === 'en' ? 'AI Assistant' : 'AI yordamchi'}
+            {lang === 'ru' ? 'AI-ассистент' : lang === 'en' ? 'AI Assistant' : 'AI yordamchi'}
             <span className={cx('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold',
               llmOn ? 'bg-accent/15 text-accent' : 'bg-surface-2 text-muted')}>
-              {llmOn ? <><Zap size={10} /> Aqlli</> : <><WifiOff size={10} /> Offline</>}
+              {llmOn ? <><Zap size={10} /> {tri('Aqlli', 'Умный', 'Smart')}</> : <><WifiOff size={10} /> {tri('Offline', 'Офлайн', 'Offline')}</>}
             </span>
           </h1>
           <p className="truncate text-xs text-muted">
@@ -273,17 +301,17 @@ export function AIAssistantPage() {
         <button type="button" onClick={() => setTtsOn((v) => !v)}
           className={cx('grid h-9 w-9 place-items-center rounded-lg border transition-colors',
             ttsOn ? 'border-accent/40 bg-accent/15 text-accent' : 'border-border bg-surface text-muted hover:text-ink')}
-          title="Javoblarni ovozda o'qish">
+          title={tri("Javoblarni ovozda o'qish", 'Озвучивать ответы', 'Read answers aloud')}>
           {ttsOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
         </button>
         <button type="button" onClick={() => setSettingsOpen(true)}
           className="grid h-9 w-9 place-items-center rounded-lg border border-border bg-surface text-muted transition-colors hover:text-accent"
-          title="AI sozlamalari (kalit, model)">
+          title={tri('AI sozlamalari (kalit, model)', 'Настройки AI (ключ, модель)', 'AI settings (key, model)')}>
           <Settings2 size={16} />
         </button>
         <button type="button" onClick={() => { clearHistory(); resetChat(welcomeMsg(lang)) }}
           className="grid h-9 w-9 place-items-center rounded-lg border border-border bg-surface text-muted transition-colors hover:text-danger"
-          title="Suhbatni tozalash">
+          title={tri('Suhbatni tozalash', 'Очистить диалог', 'Clear conversation')}>
           <Trash2 size={16} />
         </button>
       </div>
@@ -296,12 +324,12 @@ export function AIAssistantPage() {
             <div className="flex flex-col items-center pb-4 pt-2">
               <RobotMascot state={robotState} size={100} />
               <p className="mt-2 text-center text-xs text-muted">
-                {robotState === 'listening' ? 'Eshityapman...' :
-                 robotState === 'thinking' ? "O'ylayapman..." :
-                 robotState === 'happy' ? 'Bajarildi!' :
-                 robotState === 'confused' ? 'Tushunmadim...' :
-                 robotState === 'error' ? 'Xatolik yuz berdi' :
-                 'Buyruq yozing yoki ayting'}
+                {robotState === 'listening' ? tri('Eshityapman...', 'Слушаю...', 'Listening...') :
+                 robotState === 'thinking' ? tri("O'ylayapman...", 'Думаю...', 'Thinking...') :
+                 robotState === 'happy' ? tri('Bajarildi!', 'Готово!', 'Done!') :
+                 robotState === 'confused' ? tri('Tushunmadim...', 'Не понял...', "I didn't understand...") :
+                 robotState === 'error' ? tri('Xatolik yuz berdi', 'Произошла ошибка', 'An error occurred') :
+                 tri('Buyruq yozing yoki ayting', 'Напишите или скажите команду', 'Type or speak a command')}
               </p>
             </div>
           )}
@@ -315,11 +343,11 @@ export function AIAssistantPage() {
             <div className="flex items-center gap-2 text-xs text-muted">
               <RobotMascot state={robotState} size={36} />
               <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-accent" />
-              {generating ? 'Jadval tuzilmoqda…' : llmOn ? "O'ylayapman…" : 'Bajarilmoqda…'}
+              {generating ? tri('Jadval tuzilmoqda…', 'Составляется расписание…', 'Generating the timetable…') : llmOn ? tri("O'ylayapman…", 'Думаю…', 'Thinking…') : tri('Bajarilmoqda…', 'Выполняется…', 'Running…')}
               {generating && (
-                <button onClick={() => { stopGeneration(); setGenerating(false); setBusy(false); setRobotState('idle'); pushAI("✓ To'xtatildi.", true) }}
+                <button onClick={() => { stopGeneration(); setGenerating(false); setBusy(false); setRobotState('idle'); pushAI(tri("✓ To'xtatildi.", '✓ Остановлено.', '✓ Stopped.'), true) }}
                   className="ml-2 inline-flex items-center gap-1 rounded-md bg-danger/15 px-2 py-0.5 text-danger hover:bg-danger/25">
-                  <Square size={10} /> To'xtatish
+                  <Square size={10} /> {tri("To'xtatish", 'Остановить', 'Stop')}
                 </button>
               )}
             </div>
@@ -329,9 +357,9 @@ export function AIAssistantPage() {
             <div className="flex items-center gap-2">
               <RobotMascot state={robotState} size={36} />
               <span className="text-xs text-muted">
-                {robotState === 'happy' ? 'Tayyor!' :
-                 robotState === 'confused' ? 'Tushunmadim...' :
-                 robotState === 'error' ? 'Xatolik...' : ''}
+                {robotState === 'happy' ? tri('Tayyor!', 'Готово!', 'Ready!') :
+                 robotState === 'confused' ? tri('Tushunmadim...', 'Не понял...', "I didn't understand...") :
+                 robotState === 'error' ? tri('Xatolik...', 'Ошибка...', 'Error...') : ''}
               </span>
             </div>
           )}
@@ -366,7 +394,7 @@ export function AIAssistantPage() {
             className={cx('grid h-11 w-11 shrink-0 place-items-center rounded-full border-2 transition-all',
               listening ? 'animate-pulse border-danger/50 bg-danger text-white shadow-lg'
                 : 'border-border bg-surface text-muted hover:border-accent/40 hover:bg-accent/10 hover:text-accent')}
-            title={listening ? "To'xtatish" : 'Mikrofon'}>
+            title={listening ? tri("To'xtatish", 'Остановить', 'Stop') : tri('Mikrofon', 'Микрофон', 'Microphone')}>
             {listening ? <MicOff size={18} /> : <Mic size={18} />}
           </button>
           <input ref={inputRef} type="text" value={input} onChange={(e) => setInput(e.target.value)}
@@ -377,48 +405,64 @@ export function AIAssistantPage() {
             className="flex-1 rounded-full border border-border bg-surface px-5 py-2.5 text-sm outline-none transition-all focus:border-accent focus:ring-2 focus:ring-accent/20" />
           <button type="submit" disabled={busy || !input.trim()}
             className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-accent text-accent-fg shadow-soft transition-all hover:shadow-lg disabled:opacity-40"
-            title="Yuborish">
+            title={tri('Yuborish', 'Отправить', 'Send')}>
             <Send size={16} />
           </button>
         </div>
       </form>
 
       {/* Sozlamalar modal */}
-      <Modal open={settingsOpen} onClose={() => setSettingsOpen(false)} title="AI yordamchi sozlamalari" width="max-w-lg"
+      <Modal open={settingsOpen} onClose={() => setSettingsOpen(false)} title={tri('AI yordamchi sozlamalari', 'Настройки AI-ассистента', 'AI assistant settings')} width="max-w-lg"
         footer={<>
-          <button onClick={() => setSettingsOpen(false)} className="btn btn-ghost">Bekor</button>
-          <button onClick={saveSettings} className="btn btn-primary">Saqlash</button>
+          <button onClick={() => setSettingsOpen(false)} className="btn btn-ghost">{tri('Bekor', 'Отмена', 'Cancel')}</button>
+          <button onClick={saveSettings} className="btn btn-primary">{tri('Saqlash', 'Сохранить', 'Save')}</button>
         </>}>
         <div className="space-y-4">
           <div className="rounded-lg border border-accent/30 bg-accent/5 p-3 text-sm">
-            <div className="mb-1 flex items-center gap-2 font-semibold text-accent"><Zap size={15} /> Aqlli rejim</div>
+            <div className="mb-1 flex items-center gap-2 font-semibold text-accent"><Zap size={15} /> {tri('Aqlli rejim', 'Умный режим', 'Smart mode')}</div>
             <p className="text-muted">
-              API kalit kiritsangiz — AI har qanday tabiiy tilni to'liq tushunadi va murakkab buyruqlarni bajaradi.
-              Kalitsiz ham dastur <b>offline rejimda</b> asosiy buyruqlarni tushunadi (internet kerak emas).
+              {lang === 'ru' ? (<>
+                Если ввести API-ключ, AI полностью поймёт любой естественный язык и выполнит сложные команды.
+                Даже без ключа программа в <b>офлайн-режиме</b> понимает основные команды (интернет не нужен).
+              </>) : lang === 'en' ? (<>
+                If you enter an API key, the AI fully understands any natural language and runs complex commands.
+                Even without a key, the app understands basic commands in <b>offline mode</b> (no internet needed).
+              </>) : (<>
+                API kalit kiritsangiz — AI har qanday tabiiy tilni to'liq tushunadi va murakkab buyruqlarni bajaradi.
+                Kalitsiz ham dastur <b>offline rejimda</b> asosiy buyruqlarni tushunadi (internet kerak emas).
+              </>)}
             </p>
           </div>
 
           {/* Kalit olish bo'yicha oddiy yo'riqnoma */}
           <details className="rounded-lg border border-ok/30 bg-ok/5">
             <summary className="cursor-pointer px-3 py-2 text-sm font-semibold text-ok">
-              📖 Groq uchun bepul kalit qanday olinadi? (2 daqiqa)
+              {tri('📖 Groq uchun bepul kalit qanday olinadi? (2 daqiqa)', '📖 Как получить бесплатный ключ для Groq? (2 минуты)', '📖 How to get a free Groq key? (2 minutes)')}
             </summary>
             <ol className="space-y-2 border-t border-ok/20 px-4 py-3 text-sm text-muted">
-              <li><b className="text-ink">1-qadam.</b> Yangi oynada ushbu havolani oching:{' '}
+              <li><b className="text-ink">{tri('1-qadam.', 'Шаг 1.', 'Step 1.')}</b> {tri('Yangi oynada ushbu havolani oching:', 'Откройте эту ссылку в новом окне:', 'Open this link in a new window:')}{' '}
                 <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer"
                   className="font-medium text-accent underline">console.groq.com/keys</a>
               </li>
-              <li><b className="text-ink">2-qadam.</b> "Sign in with Google" tugmasini bosib, oddiy Gmail hisobingiz bilan kiring (karta kerak emas, bepul).</li>
-              <li><b className="text-ink">3-qadam.</b> "Create API Key" tugmasini bosing — nom bering (masalan "JadvalPro"), "Create" bosing.</li>
-              <li><b className="text-ink">4-qadam.</b> Chiqqan kalitni (`gsk_...` bilan boshlanadi) nusxalang — bu oyna <b>bir martagina ko'rinadi</b>.</li>
-              <li><b className="text-ink">5-qadam.</b> Shu yerga qaytib, "Groq" tanlang va kalitni pastdagi maydonga joylashtiring → Saqlash.</li>
+              <li><b className="text-ink">{tri('2-qadam.', 'Шаг 2.', 'Step 2.')}</b> {lang === 'ru'
+                ? 'Нажмите кнопку "Sign in with Google" и войдите обычным аккаунтом Gmail (карта не нужна, бесплатно).'
+                : lang === 'en'
+                  ? 'Click the "Sign in with Google" button and sign in with your regular Gmail account (no card needed, free).'
+                  : '"Sign in with Google" tugmasini bosib, oddiy Gmail hisobingiz bilan kiring (karta kerak emas, bepul).'}</li>
+              <li><b className="text-ink">{tri('3-qadam.', 'Шаг 3.', 'Step 3.')}</b> {tri('"Create API Key" tugmasini bosing — nom bering (masalan "JadvalPro"), "Create" bosing.', 'Нажмите кнопку "Create API Key" — задайте название (например, "JadvalPro") и нажмите "Create".', 'Click the "Create API Key" button — give it a name (for example "JadvalPro") and click "Create".')}</li>
+              <li><b className="text-ink">{tri('4-qadam.', 'Шаг 4.', 'Step 4.')}</b> {lang === 'ru'
+                ? <>Скопируйте появившийся ключ (начинается с `gsk_...`) — это окно <b>показывается только один раз</b>.</>
+                : lang === 'en'
+                  ? <>Copy the key that appears (it starts with `gsk_...`) — this window is <b>shown only once</b>.</>
+                  : <>Chiqqan kalitni (`gsk_...` bilan boshlanadi) nusxalang — bu oyna <b>bir martagina ko'rinadi</b>.</>}</li>
+              <li><b className="text-ink">{tri('5-qadam.', 'Шаг 5.', 'Step 5.')}</b> {tri('Shu yerga qaytib, "Groq" tanlang va kalitni pastdagi maydonga joylashtiring → Saqlash.', 'Вернитесь сюда, выберите "Groq" и вставьте ключ в поле ниже → Сохранить.', 'Come back here, choose "Groq" and paste the key into the field below → Save.')}</li>
             </ol>
             <div className="border-t border-ok/20 bg-ok/10 px-4 py-2 text-xs text-muted">
-              <b className="text-ok">✓ Bepul:</b> Groq kuniga minglab so'rov beradi, karta so'ramaydi, muddat yo'q.
+              <b className="text-ok">{tri('✓ Bepul:', '✓ Бесплатно:', '✓ Free:')}</b> {tri("Groq kuniga minglab so'rov beradi, karta so'ramaydi, muddat yo'q.", 'Groq даёт тысячи запросов в день, не требует карту, срока действия нет.', 'Groq allows thousands of requests per day, asks for no card, and has no time limit.')}
             </div>
           </details>
 
-          <Field label="AI provayder" hint="Qaysi sun'iy intellekt xizmatidan foydalanasiz.">
+          <Field label={tri('AI provayder', 'AI-провайдер', 'AI provider')} hint={tri("Qaysi sun'iy intellekt xizmatidan foydalanasiz.", 'Каким сервисом искусственного интеллекта вы пользуетесь.', 'Which AI service you use.')}>
             <div className="grid grid-cols-2 gap-2">
               {((HAS_BUILTIN_PROXY
                 ? ['proxy', 'groq', 'gemini', 'deepseek', 'openrouter', 'openai', 'claude']
@@ -437,11 +481,11 @@ export function AIAssistantPage() {
 
           {provider === 'proxy' ? (
             <div className="rounded-lg border border-ok/30 bg-ok/5 p-3 text-sm text-muted">
-              <b className="text-ok">✓ Kalit kerak emas.</b> So'rovlar sotuvchi serveri orqali bajariladi — hech narsa sozlash shart emas. Shunchaki "Saqlash" ni bosing.
+              <b className="text-ok">{tri('✓ Kalit kerak emas.', '✓ Ключ не нужен.', '✓ No key needed.')}</b> {tri('So\'rovlar sotuvchi serveri orqali bajariladi — hech narsa sozlash shart emas. Shunchaki "Saqlash" ni bosing.', 'Запросы выполняются через сервер продавца — ничего настраивать не нужно. Просто нажмите "Сохранить".', 'Requests go through the seller\'s server — nothing to configure. Just click "Save".')}
             </div>
           ) : (
             <>
-              <Field label={`${PROVIDER_INFO[provider].label} API kalit`} hint={PROVIDER_INFO[provider].keyHint}>
+              <Field label={tri(`${PROVIDER_INFO[provider].label} API kalit`, `API-ключ ${PROVIDER_INFO[provider].label}`, `${PROVIDER_INFO[provider].label} API key`)} hint={PROVIDER_INFO[provider].keyHint}>
                 <div className="relative">
                   <KeyRound size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
                   <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)}
@@ -452,14 +496,14 @@ export function AIAssistantPage() {
               {PROVIDER_INFO[provider].keyUrl && (
                 <a href={PROVIDER_INFO[provider].keyUrl} target="_blank" rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">
-                  🔗 {PROVIDER_INFO[provider].label} kalit sahifasini ochish
+                  🔗 {tri(`${PROVIDER_INFO[provider].label} kalit sahifasini ochish`, `Открыть страницу ключей ${PROVIDER_INFO[provider].label}`, `Open the ${PROVIDER_INFO[provider].label} key page`)}
                 </a>
               )}
             </>
           )}
 
           {provider !== 'proxy' && (
-            <Field label="Model" hint="Flash/Haiku — tez & arzon; Pro/Opus — eng aqlli.">
+            <Field label={tri('Model', 'Модель', 'Model')} hint={tri('Flash/Haiku — tez & arzon; Pro/Opus — eng aqlli.', 'Flash/Haiku — быстро и дёшево; Pro/Opus — самые умные.', 'Flash/Haiku — fast & cheap; Pro/Opus — the smartest.')}>
               <select value={model} onChange={(e) => setModel(e.target.value)}
                 className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent">
                 {PROVIDER_MODELS[provider].map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
@@ -470,16 +514,26 @@ export function AIAssistantPage() {
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={forceOffline} onChange={(e) => setForceOffline(e.target.checked)} className="h-4 w-4 accent-accent" />
             <WifiOff size={14} className="text-muted" />
-            Offline rejimni majburiy yoqish (kalit bo'lsa ham AI ni ishlatmaslik)
+            {tri("Offline rejimni majburiy yoqish (kalit bo'lsa ham AI ni ishlatmaslik)", 'Принудительно включить офлайн-режим (не использовать AI, даже если есть ключ)', 'Force offline mode (do not use the AI even if a key is set)')}
           </label>
 
           <div className="rounded-lg border border-border bg-surface-2/40 p-3 text-xs text-muted">
-            <b>Maxfiylik:</b> API kalit faqat shu brauzer/qurilmada (localStorage) saqlanadi, hech qayerga yuborilmaydi.
-            So'rovlar to'g'ridan-to'g'ri {PROVIDER_INFO[provider].label} serveriga boradi.
-            {(provider === 'groq' || provider === 'gemini') ? ' Bu provayderda bepul limit mavjud.' : ' Har so\'rov uchun kalitingiz hisobidan to\'lov yechiladi.'}
+            <b>{tri('Maxfiylik:', 'Конфиденциальность:', 'Privacy:')}</b> {tri(
+              `API kalit faqat shu brauzer/qurilmada (localStorage) saqlanadi, hech qayerga yuborilmaydi. So'rovlar to'g'ridan-to'g'ri ${PROVIDER_INFO[provider].label} serveriga boradi.`,
+              `API-ключ хранится только в этом браузере/устройстве (localStorage) и никуда не отправляется. Запросы идут напрямую на сервер ${PROVIDER_INFO[provider].label}.`,
+              `The API key is stored only in this browser/device (localStorage) and is not sent anywhere. Requests go directly to the ${PROVIDER_INFO[provider].label} server.`)}
+            {(provider === 'groq' || provider === 'gemini')
+              ? tri(' Bu provayderda bepul limit mavjud.', ' У этого провайдера есть бесплатный лимит.', ' This provider has a free limit.')
+              : tri(" Har so'rov uchun kalitingiz hisobidan to'lov yechiladi.", ' За каждый запрос списывается плата с вашего ключа.', ' Each request is charged to your key.')}
           </div>
           <div className="rounded-lg border border-ok/30 bg-ok/5 p-3 text-xs text-muted">
-            <b className="text-ok">💡 Tezkor rejim:</b> Oddiy buyruqlar (yangi, o'chir, jadval tuz, eksport va h.k.) <b>offline parser</b> orqali bajariladi — AI chaqirilmaydi, limitingiz tejaladi. AI faqat erkin tabiiy til uchun ishga tushadi.
+            {lang === 'ru' ? (<>
+              <b className="text-ok">💡 Быстрый режим:</b> Простые команды (добавить, удалить, составить расписание, экспорт и т. д.) выполняются через <b>офлайн-парсер</b> — AI не вызывается, ваш лимит экономится. AI подключается только для свободного естественного языка.
+            </>) : lang === 'en' ? (<>
+              <b className="text-ok">💡 Fast mode:</b> Simple commands (add, delete, generate timetable, export, etc.) run through the <b>offline parser</b> — the AI is not called and your limit is saved. The AI is used only for free-form natural language.
+            </>) : (<>
+              <b className="text-ok">💡 Tezkor rejim:</b> Oddiy buyruqlar (yangi, o'chir, jadval tuz, eksport va h.k.) <b>offline parser</b> orqali bajariladi — AI chaqirilmaydi, limitingiz tejaladi. AI faqat erkin tabiiy til uchun ishga tushadi.
+            </>)}
           </div>
         </div>
       </Modal>

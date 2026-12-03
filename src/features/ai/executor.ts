@@ -5,7 +5,7 @@
 import { useCallback, useRef } from 'react'
 import { useProject } from '@/store/project'
 import { useUI } from '@/store/ui'
-import { useLang } from '@/i18n'
+import { useLang, tri } from '@/i18n'
 import { useToast } from '@/store/toast'
 import { saveProjectToFile, openProjectFromFile } from '@/io/projectFile'
 import { exportDataToExcel } from '@/io/excel'
@@ -87,28 +87,28 @@ export function useAIEngine() {
       exportData: async (format): Promise<string> => {
         const proj = P().project
         const latest = currentVersion(proj.timetables)
-        if (format === 'excel') { await exportDataToExcel(proj); return '✓ Ma\'lumotlar Excel faylga eksport qilindi.' }
-        if (format === 'pdf') { await exportDataPdf(proj); return '✓ Ma\'lumotlar PDF faylga eksport qilindi.' }
+        if (format === 'excel') { await exportDataToExcel(proj); return tri('✓ Ma\'lumotlar Excel faylga eksport qilindi.', '✓ Данные экспортированы в файл Excel.', '✓ Data exported to Excel file.') }
+        if (format === 'pdf') { await exportDataPdf(proj); return tri('✓ Ma\'lumotlar PDF faylga eksport qilindi.', '✓ Данные экспортированы в файл PDF.', '✓ Data exported to PDF file.') }
         if (format === 'csv') {
-          if (!latest) return 'Avval jadval tuzilishi kerak.'
-          const m = await import('@/io/csv'); m.exportTimetableCsv(proj, latest); return '✓ Jadval CSV ga eksport qilindi.'
+          if (!latest) return tri('Avval jadval tuzilishi kerak.', 'Сначала нужно составить расписание.', 'You need to generate the timetable first.')
+          const m = await import('@/io/csv'); m.exportTimetableCsv(proj, latest); return tri('✓ Jadval CSV ga eksport qilindi.', '✓ Расписание экспортировано в CSV.', '✓ Timetable exported to CSV.')
         }
         if (format === 'word') {
-          if (!latest) return 'Avval jadval tuzilishi kerak.'
-          if (proj.classes.length === 0) return 'Sinflar yo\'q.'
+          if (!latest) return tri('Avval jadval tuzilishi kerak.', 'Сначала нужно составить расписание.', 'You need to generate the timetable first.')
+          if (proj.classes.length === 0) return tri('Sinflar yo\'q.', 'Нет классов.', 'No classes.')
           const m = await import('@/io/word')
           await m.exportTimetableDocx(proj, latest, 'class', proj.classes.map((c) => c.id))
-          return `✓ Jadval Word ga eksport qilindi (${proj.classes.length} ta sinf).`
+          return tri(`✓ Jadval Word ga eksport qilindi (${proj.classes.length} ta sinf).`, `✓ Расписание экспортировано в Word (${proj.classes.length} классов).`, `✓ Timetable exported to Word (${proj.classes.length} classes).`)
         }
         if (format === 'png') {
-          if (!latest) return 'Avval jadval tuzilishi kerak.'
-          if (proj.classes.length === 0) return 'Sinflar yo\'q — PNG eksport uchun kamida 1 ta sinf kerak.'
+          if (!latest) return tri('Avval jadval tuzilishi kerak.', 'Сначала нужно составить расписание.', 'You need to generate the timetable first.')
+          if (proj.classes.length === 0) return tri('Sinflar yo\'q — PNG eksport uchun kamida 1 ta sinf kerak.', 'Нет классов — для экспорта в PNG нужен хотя бы 1 класс.', 'No classes — PNG export requires at least 1 class.')
           const m = await import('@/io/png')
           // PNG — har sinf alohida rasm, hammasi uchun navbatma-navbat
           for (const c of proj.classes) await m.exportTimetablePng(proj, latest, 'class', c.id)
-          return `✓ ${proj.classes.length} ta sinf jadvali PNG rasm sifatida eksport qilindi.`
+          return tri(`✓ ${proj.classes.length} ta sinf jadvali PNG rasm sifatida eksport qilindi.`, `✓ Расписания ${proj.classes.length} классов экспортированы как PNG-изображения.`, `✓ Timetables of ${proj.classes.length} classes exported as PNG images.`)
         }
-        return `Noma'lum format: ${format}`
+        return tri(`Noma'lum format: ${format}`, `Неизвестный формат: ${format}`, `Unknown format: ${format}`)
       },
       backup: async () => { await createBackup(P().project, 'AI yordamchi orqali') },
       toast: { success: toast.success, error: toast.error, info: toast.info },
@@ -124,21 +124,21 @@ export function useAIEngine() {
   /** Bitta tool-call ni bajarish (yordamchi) */
   const executeOne = useCallback(async (name: string, args: Record<string, unknown>): Promise<ToolResult> => {
     const tool = findTool(name)
-    if (!tool) return { ok: false, message: `Ichki xato: "${name}" tool topilmadi.` }
+    if (!tool) return { ok: false, message: tri(`Ichki xato: "${name}" tool topilmadi.`, `Внутренняя ошибка: инструмент "${name}" не найден.`, `Internal error: tool "${name}" not found.`) }
     try {
       const ctx = buildCtx()
       const result = await tool.run(args, ctx)
       if (result.navigate) useUI.getState().setActivePanel(result.navigate)
       return result
     } catch (e) {
-      return { ok: false, message: `Xato: ${(e as Error).message}` }
+      return { ok: false, message: tri(`Xato: ${(e as Error).message}`, `Ошибка: ${(e as Error).message}`, `Error: ${(e as Error).message}`) }
     }
   }, [buildCtx])
 
   /** OFFLINE rejim — avval tezkor parser, keyin chuqur NLU */
   const runOffline = useCallback(async (text: string): Promise<ExecOutcome> => {
     // 1. Tezkor parser — oddiy shabloniy buyruqlar uchun (eng tez yo'l)
-    const parsed = parseCommand(text)
+    const parsed = parseCommand(text, useProject.getState().project)
     if (parsed.type === 'local') {
       return { ok: true, message: '', local: parsed.intent.kind }
     }
@@ -187,13 +187,21 @@ export function useAIEngine() {
       const suggestions = relatedKB.map((m) => `  "${m.entry.question}"`).join('\n')
       return {
         ok: false,
-        message: `Aniq tushunolmadim, lekin balki quyidagilardan biri kerakdir:\n${suggestions}\n\nShu savollardan birini yozing yoki boshqacha ayting.`,
+        message: tri(
+          `Aniq tushunolmadim, lekin balki quyidagilardan biri kerakdir:\n${suggestions}\n\nShu savollardan birini yozing yoki boshqacha ayting.`,
+          `Я не понял точно, но, возможно, вам нужно одно из следующего:\n${suggestions}\n\nНапишите один из этих вопросов или сформулируйте иначе.`,
+          `I didn't understand exactly, but maybe one of these is what you need:\n${suggestions}\n\nType one of these questions or phrase it differently.`,
+        ),
       }
     }
 
     return {
       ok: false,
-      message: `"${text}" — tushunolmadim. Boshqacha ayting (masalan: "jadval tuz", "5-A sinfni ko'rsat", "Aliyev yuklamasi") yoki "yordam" deb yozing.`,
+      message: tri(
+        `"${text}" — tushunolmadim. Boshqacha ayting (masalan: "jadval tuz", "5-A sinfni ko'rsat", "Aliyev yuklamasi") yoki "yordam" deb yozing.`,
+        `"${text}" — не понял. Скажите иначе (например: "составь расписание", "покажи класс 5-А", "нагрузка Алиева") или напишите "помощь".`,
+        `"${text}" — I didn't understand. Try rephrasing (for example: "generate schedule", "show class 5-A", "Aliyev's workload") or type "help".`,
+      ),
     }
   }, [buildCtx, executeOne])
 

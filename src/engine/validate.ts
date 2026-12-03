@@ -9,9 +9,9 @@
 //  - "Matematika darsi uchun o'qituvchi tanlanmagan"
 //  - "6-A sinfning ish vaqti grid'ida barcha slotlar o'chirilgan"
 
-import type { Project } from '@/types'
+import type { Project, Teacher } from '@/types'
 import { DAYS_UZ } from '@/constants'
-import { teacherOffReason, teacherOpenSlotsOnDay, teacherWorkableDays } from './teacherDays'
+import { teacherAssignedHours, teacherOffReason, teacherOpenSlotsOnDay, teacherWorkableDays } from './teacherDays'
 import { classesBeyondMaxLessons, requiredLessonSlots } from './shifts'
 
 export interface ValidationIssue {
@@ -31,6 +31,30 @@ export interface ValidationResult {
   issues: ValidationIssue[]
   /** Qisqa xulosa */
   summary: string
+}
+
+/** Sig'madigan soatlarni o'tkazish uchun aniq o'qituvchilar: shu o'qituvchi o'qitadigan fanni o'qita oladigan,
+ *  haftalik sig'imi bo'sh va ishlay oladigan kunlari bor kishilar (eng ko'p bo'sh sig'imlisi birinchi) */
+function reassignHint(project: Project, t: Teacher, shortage: number): string {
+  // Eng ko'p soat o'qitiladigan fanlar birinchi — sig'maydigan soatlar asosan shulardan bo'ladi
+  const hoursBySubject = new Map<string, number>()
+  for (const l of project.lessons) if (l.teacher1Id === t.id) hoursBySubject.set(l.subjectId, (hoursBySubject.get(l.subjectId) ?? 0) + l.hoursPerWeek)
+  const subjectIds = Array.from(hoursBySubject.entries()).sort((a, b) => b[1] - a[1]).map(([sid]) => sid)
+  const parts: string[] = []
+  for (const sid of subjectIds.slice(0, 3)) {
+    const subjName = project.subjects.find((s) => s.id === sid)?.name
+    if (!subjName) continue
+    const cands = project.teachers
+      .filter((x) => x.id !== t.id && x.subjectIds.includes(sid))
+      .map((x) => ({ x, free: x.weeklyMax > 0 ? x.weeklyMax - teacherAssignedHours(x, project.lessons) : Infinity }))
+      .filter(({ x, free }) => free > 0 && teacherWorkableDays(x, project.school.workDays, project.school.maxLessonsPerDay).length > 0)
+      .sort((a, b) => b.free - a.free)
+      .slice(0, 3)
+    if (cands.length > 0) {
+      parts.push(`${subjName} bo'yicha bo'sh sig'imli: ${cands.map(({ x, free }) => `${x.short} (${free === Infinity ? 'cheksiz' : free + ' soat'})`).join(', ')}`)
+    }
+  }
+  return parts.length > 0 ? ` Tavsiya: ${shortage} soatni boshqa o'qituvchiga bering — ${parts.join('; ')}.` : ''
 }
 
 /** Loyihani jadval tuzishga tayyormi deb tekshiradi */
@@ -160,7 +184,7 @@ export function validateProject(project: Project): ValidationResult {
         entity: 'teacher',
         entityId: t.id,
         message: `${t.fullName}ga ${assigned} soat biriktirilgan, haftalik max — ${t.weeklyMax} soat (${assigned - t.weeklyMax} soat sig‘maydi)`,
-        hint: `O'qituvchining "Haftalik maksimum" ni ${assigned} ga oshiring, yoki shu dars boshqa o'qituvchiga biriktiring`,
+        hint: `O'qituvchining "Haftalik maksimum" ni ${assigned} ga oshiring, yoki shu dars boshqa o'qituvchiga biriktiring.${reassignHint(project, t, assigned - t.weeklyMax)}`,
       })
     }
     // Metodik kunlar va "Ish vaqti" gridi qat'iy cheklov — generator ularni hech qachon buzmaydi.
@@ -184,7 +208,7 @@ export function validateProject(project: Project): ValidationResult {
           entity: 'teacher',
           entityId: t.id,
           message: `${t.fullName}: ishlaydigan kunlari — ${dayNames}. ${toPlace} soat kerak, lekin bu kunlarga ko'pi bilan ${cap} soat sig'adi (${toPlace - cap} soat joylashmaydi)`,
-          hint: "Metodik kunlarni kamaytiring, «Ish vaqti» gridida ko'proq slot oching yoki soatni boshqa o'qituvchiga bering",
+          hint: `Metodik kunlarni kamaytiring, «Ish vaqti» gridida ko'proq slot oching yoki soatni boshqa o'qituvchiga bering.${reassignHint(project, t, toPlace - cap)}`,
         })
       }
     }

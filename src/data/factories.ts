@@ -145,7 +145,7 @@ export function newSubject(school: School, name = '', idx = 0): Subject {
   return {
     id: uid('sub_'),
     name,
-    short: name.slice(0, 4),
+    short: name.slice(0, 4).trim(),
     weight: 5,
     color: SUBJECT_COLORS[idx % SUBJECT_COLORS.length],
     availability: emptyAvail(school),

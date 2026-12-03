@@ -6,6 +6,7 @@
 // ============================================================
 import { findTool, toolsForLLM, type ToolContext, type ToolResult } from './tools'
 import type { Project } from '@/types'
+import { tri } from '@/i18n'
 
 export type Provider = 'proxy' | 'gemini' | 'claude' | 'openai' | 'groq' | 'deepseek' | 'openrouter'
 
@@ -25,6 +26,12 @@ export interface LLMConfig {
 
 export const DEFAULT_PROVIDER: Provider = HAS_BUILTIN_PROXY ? 'proxy' : 'groq'
 
+/** Xato xabarlari joriy interfeys tilida (chatda ko'rinadi). Holat kodlari (429, 503 ...) har tilda saqlanadi —
+ *  AIAssistantPage'dagi "vaqtinchalik xato" aniqlovchisi va callWithRetry shularga tayanadi. */
+const timeoutMsg = (who: string) => tri(`${who} javob bermadi (vaqt tugadi).`, `${who} не ответил (время ожидания истекло).`, `${who} did not respond (timed out).`)
+const netMsg = (e: unknown) => tri(`Internetga ulanib bo'lmadi: ${(e as Error).message}`, `Не удалось подключиться к интернету: ${(e as Error).message}`, `Could not connect to the internet: ${(e as Error).message}`)
+const SAFETY_REASON = () => tri('xavfsizlik sababli', 'из соображений безопасности', 'for safety reasons')
+
 export interface ProviderInfo {
   label: string
   keyUrl: string
@@ -33,49 +40,85 @@ export interface ProviderInfo {
 }
 
 export const PROVIDER_INFO: Record<Provider, ProviderInfo> = {
-  proxy: { label: 'Sotuvchi serveri', keyUrl: '', keyHint: 'Kalit kerak emas — sotuvchi serveri orqali ishlaydi', badge: 'kalitsiz' },
-  groq: { label: 'Groq (Llama)', keyUrl: 'https://console.groq.com/keys', keyHint: 'console.groq.com/keys — bepul, kuniga ko\'p so\'rov', badge: 'bepul · juda tez' },
-  gemini: { label: 'Google Gemini', keyUrl: 'https://aistudio.google.com/apikey', keyHint: 'aistudio.google.com/apikey — bepul tier', badge: 'bepul (kam limit)' },
-  deepseek: { label: 'DeepSeek', keyUrl: 'https://platform.deepseek.com/api_keys', keyHint: 'platform.deepseek.com/api_keys — juda arzon', badge: 'arzon' },
-  openrouter: { label: 'OpenRouter', keyUrl: 'https://openrouter.ai/keys', keyHint: 'openrouter.ai/keys — 100+ model (bepul variantlar bor)', badge: '100+ model' },
-  openai: { label: 'OpenAI (ChatGPT)', keyUrl: 'https://platform.openai.com/api-keys', keyHint: 'platform.openai.com/api-keys — pullik', badge: 'pullik' },
-  claude: { label: 'Anthropic Claude', keyUrl: 'https://console.anthropic.com/settings/keys', keyHint: 'console.anthropic.com — pullik', badge: 'pullik' },
+  // keyHint / badge / label — getter: til o'zgarganda render vaqtida qayta hisoblanadi
+  proxy: {
+    get label() { return tri('Sotuvchi serveri', 'Сервер продавца', 'Vendor server') },
+    keyUrl: '',
+    get keyHint() { return tri('Kalit kerak emas — sotuvchi serveri orqali ishlaydi', 'Ключ не нужен — работает через сервер продавца', 'No key needed — works through the vendor server') },
+    get badge() { return tri('kalitsiz', 'без ключа', 'keyless') },
+  },
+  groq: {
+    label: 'Groq (Llama)',
+    keyUrl: 'https://console.groq.com/keys',
+    get keyHint() { return tri("console.groq.com/keys — bepul, kuniga ko'p so'rov", 'console.groq.com/keys — бесплатно, много запросов в день', 'console.groq.com/keys — free, many requests per day') },
+    get badge() { return tri('bepul · juda tez', 'бесплатно · очень быстро', 'free · very fast') },
+  },
+  gemini: {
+    label: 'Google Gemini',
+    keyUrl: 'https://aistudio.google.com/apikey',
+    get keyHint() { return tri('aistudio.google.com/apikey — bepul tier', 'aistudio.google.com/apikey — бесплатный тариф', 'aistudio.google.com/apikey — free tier') },
+    get badge() { return tri('bepul (kam limit)', 'бесплатно (малый лимит)', 'free (low limit)') },
+  },
+  deepseek: {
+    label: 'DeepSeek',
+    keyUrl: 'https://platform.deepseek.com/api_keys',
+    get keyHint() { return tri('platform.deepseek.com/api_keys — juda arzon', 'platform.deepseek.com/api_keys — очень дёшево', 'platform.deepseek.com/api_keys — very cheap') },
+    get badge() { return tri('arzon', 'дёшево', 'cheap') },
+  },
+  openrouter: {
+    label: 'OpenRouter',
+    keyUrl: 'https://openrouter.ai/keys',
+    get keyHint() { return tri('openrouter.ai/keys — 100+ model (bepul variantlar bor)', 'openrouter.ai/keys — 100+ моделей (есть бесплатные варианты)', 'openrouter.ai/keys — 100+ models (free options available)') },
+    get badge() { return tri('100+ model', '100+ моделей', '100+ models') },
+  },
+  openai: {
+    label: 'OpenAI (ChatGPT)',
+    keyUrl: 'https://platform.openai.com/api-keys',
+    get keyHint() { return tri('platform.openai.com/api-keys — pullik', 'platform.openai.com/api-keys — платно', 'platform.openai.com/api-keys — paid') },
+    get badge() { return tri('pullik', 'платно', 'paid') },
+  },
+  claude: {
+    label: 'Anthropic Claude',
+    keyUrl: 'https://console.anthropic.com/settings/keys',
+    get keyHint() { return tri('console.anthropic.com — pullik', 'console.anthropic.com — платно', 'console.anthropic.com — paid') },
+    get badge() { return tri('pullik', 'платно', 'paid') },
+  },
 }
 
 export const PROVIDER_MODELS: Record<Provider, { id: string; label: string }[]> = {
-  proxy: [{ id: 'auto', label: 'Avto (sotuvchi tanlagan)' }],
+  proxy: [{ id: 'auto', get label() { return tri('Avto (sotuvchi tanlagan)', 'Авто (выбирает продавец)', 'Auto (chosen by the vendor)') } }],
   groq: [
-    { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B — eng aqlli (tavsiya)' },
-    { id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B — eng tez' },
-    { id: 'llama-3.3-70b-specdec', label: 'Llama 3.3 70B SpecDec — tez variant' },
+    { id: 'llama-3.3-70b-versatile', get label() { return tri('Llama 3.3 70B — eng aqlli (tavsiya)', 'Llama 3.3 70B — самая умная (рекомендуется)', 'Llama 3.3 70B — smartest (recommended)') } },
+    { id: 'llama-3.1-8b-instant', get label() { return tri('Llama 3.1 8B — eng tez', 'Llama 3.1 8B — самая быстрая', 'Llama 3.1 8B — fastest') } },
+    { id: 'llama-3.3-70b-specdec', get label() { return tri('Llama 3.3 70B SpecDec — tez variant', 'Llama 3.3 70B SpecDec — быстрый вариант', 'Llama 3.3 70B SpecDec — fast variant') } },
     { id: 'mixtral-8x7b-32768', label: 'Mixtral 8×7B' },
   ],
   gemini: [
-    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash — tez (tavsiya)' },
-    { id: 'gemini-3.8-pro', label: 'Gemini 3.8 Pro — eng aqlli' },
-    { id: 'gemini-flash-latest', label: 'Gemini Flash (oxirgi)' },
-    { id: 'gemini-pro-latest', label: 'Gemini Pro (oxirgi)' },
+    { id: 'gemini-3.8-flash', get label() { return tri('Gemini 3.8 Flash — tez (tavsiya)', 'Gemini 3.8 Flash — быстрая (рекомендуется)', 'Gemini 3.8 Flash — fast (recommended)') } },
+    { id: 'gemini-3.8-pro', get label() { return tri('Gemini 3.8 Pro — eng aqlli', 'Gemini 3.8 Pro — самая умная', 'Gemini 3.8 Pro — smartest') } },
+    { id: 'gemini-flash-latest', get label() { return tri('Gemini Flash (oxirgi)', 'Gemini Flash (последняя)', 'Gemini Flash (latest)') } },
+    { id: 'gemini-pro-latest', get label() { return tri('Gemini Pro (oxirgi)', 'Gemini Pro (последняя)', 'Gemini Pro (latest)') } },
   ],
   deepseek: [
-    { id: 'deepseek-chat', label: 'DeepSeek Chat V3 — tavsiya' },
-    { id: 'deepseek-reasoner', label: 'DeepSeek Reasoner — murakkab fikrlash' },
+    { id: 'deepseek-chat', get label() { return tri('DeepSeek Chat V3 — tavsiya', 'DeepSeek Chat V3 — рекомендуется', 'DeepSeek Chat V3 — recommended') } },
+    { id: 'deepseek-reasoner', get label() { return tri('DeepSeek Reasoner — murakkab fikrlash', 'DeepSeek Reasoner — сложные рассуждения', 'DeepSeek Reasoner — complex reasoning') } },
   ],
   openrouter: [
-    { id: 'meta-llama/llama-3.3-70b-instruct:free', label: 'Llama 3.3 70B (bepul) — tavsiya' },
+    { id: 'meta-llama/llama-3.3-70b-instruct:free', get label() { return tri('Llama 3.3 70B (bepul) — tavsiya', 'Llama 3.3 70B (бесплатно) — рекомендуется', 'Llama 3.3 70B (free) — recommended') } },
     { id: 'google/gemini-flash-1.5', label: 'Gemini Flash' },
-    { id: 'anthropic/claude-3.5-sonnet', label: 'Claude 3.5 Sonnet (pullik)' },
-    { id: 'openai/gpt-4o-mini', label: 'GPT-4o Mini (pullik)' },
-    { id: 'deepseek/deepseek-chat', label: 'DeepSeek Chat (arzon)' },
+    { id: 'anthropic/claude-3.5-sonnet', get label() { return tri('Claude 3.5 Sonnet (pullik)', 'Claude 3.5 Sonnet (платно)', 'Claude 3.5 Sonnet (paid)') } },
+    { id: 'openai/gpt-4o-mini', get label() { return tri('GPT-4o Mini (pullik)', 'GPT-4o Mini (платно)', 'GPT-4o Mini (paid)') } },
+    { id: 'deepseek/deepseek-chat', get label() { return tri('DeepSeek Chat (arzon)', 'DeepSeek Chat (дёшево)', 'DeepSeek Chat (cheap)') } },
   ],
   openai: [
-    { id: 'gpt-4o-mini', label: 'GPT-4o Mini — arzon (tavsiya)' },
-    { id: 'gpt-4o', label: 'GPT-4o — eng aqlli' },
+    { id: 'gpt-4o-mini', get label() { return tri('GPT-4o Mini — arzon (tavsiya)', 'GPT-4o Mini — дёшево (рекомендуется)', 'GPT-4o Mini — cheap (recommended)') } },
+    { id: 'gpt-4o', get label() { return tri('GPT-4o — eng aqlli', 'GPT-4o — самая умная', 'GPT-4o — smartest') } },
     { id: 'gpt-4-turbo', label: 'GPT-4 Turbo' },
   ],
   claude: [
-    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 — eng aqlli' },
+    { id: 'claude-opus-5-5', get label() { return tri('Claude Opus 5.5 — eng aqlli', 'Claude Opus 5.5 — самая умная', 'Claude Opus 5.5 — smartest') } },
     { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
-    { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 — tez & arzon' },
+    { id: 'claude-haiku-5-5', get label() { return tri('Claude Haiku 5.5 — tez & arzon', 'Claude Haiku 5.5 — быстрая и дешёвая', 'Claude Haiku 5.5 — fast & cheap') } },
   ],
 }
 export const DEFAULT_MODEL: Record<Provider, string> = {
@@ -217,21 +260,23 @@ async function callGemini(cfg: LLMConfig, system: string, history: ChatTurn[]): 
   try {
     res = await fetchWithTimeout(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
   } catch (e) {
-    const msg = (e as Error).name === 'AbortError' ? "Gemini javob bermadi (vaqt tugadi). Internet yoki modelni tekshiring." : `Internetga ulanib bo'lmadi: ${(e as Error).message}`
+    const msg = (e as Error).name === 'AbortError'
+      ? tri("Gemini javob bermadi (vaqt tugadi). Internet yoki modelni tekshiring.", "Gemini не ответил (время ожидания истекло). Проверьте интернет или модель.", "Gemini did not respond (timed out). Check your internet connection or the model.")
+      : netMsg(e)
     throw new Error(msg)
   }
   if (!res.ok) {
     let detail = ''
     try { const j = await res.json(); detail = j?.error?.message || JSON.stringify(j) } catch { detail = await res.text().catch(() => '') }
-    if (res.status === 400 && /API key not valid|API_KEY_INVALID/i.test(detail)) throw new Error("Gemini kalit noto'g'ri. Sozlamalardan tekshiring.")
-    if (res.status === 429) throw new Error('Gemini limiti tugadi (429). Birozdan keyin urining.')
-    if (res.status === 403) throw new Error(`Gemini ruxsat xatosi (403): ${detail}`)
-    throw new Error(`Gemini xatosi ${res.status}: ${detail}`)
+    if (res.status === 400 && /API key not valid|API_KEY_INVALID/i.test(detail)) throw new Error(tri("Gemini kalit noto'g'ri. Sozlamalardan tekshiring.", "Ключ Gemini недействителен. Проверьте его в настройках.", "The Gemini key is invalid. Check it in the settings."))
+    if (res.status === 429) throw new Error(tri('Gemini limiti tugadi (429). Birozdan keyin urining.', 'Лимит Gemini исчерпан (429). Повторите попытку чуть позже.', 'Gemini limit reached (429). Try again a bit later.'))
+    if (res.status === 403) throw new Error(tri(`Gemini ruxsat xatosi (403): ${detail}`, `Ошибка доступа Gemini (403): ${detail}`, `Gemini access error (403): ${detail}`))
+    throw new Error(tri(`Gemini xatosi ${res.status}: ${detail}`, `Ошибка Gemini ${res.status}: ${detail}`, `Gemini error ${res.status}: ${detail}`))
   }
   const data = await res.json()
   const cand = data?.candidates?.[0]
   if (cand?.finishReason === 'SAFETY' || cand?.finishReason === 'PROHIBITED_CONTENT') {
-    return { text: '', toolCalls: [], refusal: 'xavfsizlik sababli' }
+    return { text: '', toolCalls: [], refusal: SAFETY_REASON() }
   }
   const parts: GeminiPart[] = cand?.content?.parts ?? []
   let text = ''
@@ -290,18 +335,18 @@ async function callClaude(cfg: LLMConfig, system: string, history: ChatTurn[]): 
       body: JSON.stringify(body),
     })
   } catch (e) {
-    const msg = (e as Error).name === 'AbortError' ? 'Claude javob bermadi (vaqt tugadi).' : `Internetga ulanib bo'lmadi: ${(e as Error).message}`
+    const msg = (e as Error).name === 'AbortError' ? timeoutMsg('Claude') : netMsg(e)
     throw new Error(msg)
   }
   if (!res.ok) {
     let detail = ''
     try { const j = await res.json(); detail = j?.error?.message || JSON.stringify(j) } catch { detail = await res.text().catch(() => '') }
-    if (res.status === 401) throw new Error("Claude kalit noto'g'ri (401).")
-    if (res.status === 429) throw new Error('Claude limiti tugadi (429).')
-    throw new Error(`Claude xatosi ${res.status}: ${detail}`)
+    if (res.status === 401) throw new Error(tri("Claude kalit noto'g'ri (401).", "Ключ Claude недействителен (401).", "The Claude key is invalid (401)."))
+    if (res.status === 429) throw new Error(tri('Claude limiti tugadi (429).', 'Лимит Claude исчерпан (429).', 'Claude limit reached (429).'))
+    throw new Error(tri(`Claude xatosi ${res.status}: ${detail}`, `Ошибка Claude ${res.status}: ${detail}`, `Claude error ${res.status}: ${detail}`))
   }
   const data = await res.json()
-  if (data.stop_reason === 'refusal') return { text: '', toolCalls: [], refusal: data.stop_details?.explanation || 'xavfsizlik sababli' }
+  if (data.stop_reason === 'refusal') return { text: '', toolCalls: [], refusal: data.stop_details?.explanation || SAFETY_REASON() }
   const content: ClaudeBlock[] = data.content ?? []
   let text = ''
   const toolCalls: NeutralToolCall[] = []
@@ -363,16 +408,16 @@ async function callOpenAICompat(cfg: LLMConfig, system: string, history: ChatTur
   let res: Response
   try { res = await fetchWithTimeout(url, { method: 'POST', headers, body: JSON.stringify(body) }) }
   catch (e) {
-    const msg = (e as Error).name === 'AbortError' ? `${PROVIDER_INFO[cfg.provider].label} javob bermadi (vaqt tugadi).` : `Internetga ulanib bo'lmadi: ${(e as Error).message}`
+    const msg = (e as Error).name === 'AbortError' ? timeoutMsg(PROVIDER_INFO[cfg.provider].label) : netMsg(e)
     throw new Error(msg)
   }
   if (!res.ok) {
     let detail = ''
     try { const j = await res.json(); detail = j?.error?.message || JSON.stringify(j) } catch { detail = await res.text().catch(() => '') }
     const prefix = PROVIDER_INFO[cfg.provider].label
-    if (res.status === 401) throw new Error(`${prefix} kalit noto'g'ri (401).`)
-    if (res.status === 429) throw new Error(`${prefix} limit tugadi (429). Birozdan keyin urining.`)
-    throw new Error(`${prefix} xatosi ${res.status}: ${detail}`)
+    if (res.status === 401) throw new Error(tri(`${prefix} kalit noto'g'ri (401).`, `Ключ ${prefix} недействителен (401).`, `The ${prefix} key is invalid (401).`))
+    if (res.status === 429) throw new Error(tri(`${prefix} limit tugadi (429). Birozdan keyin urining.`, `Лимит ${prefix} исчерпан (429). Повторите попытку чуть позже.`, `${prefix} limit reached (429). Try again a bit later.`))
+    throw new Error(tri(`${prefix} xatosi ${res.status}: ${detail}`, `Ошибка ${prefix} ${res.status}: ${detail}`, `${prefix} error ${res.status}: ${detail}`))
   }
   const data = await res.json()
   const choice = data?.choices?.[0]
@@ -383,7 +428,7 @@ async function callOpenAICompat(cfg: LLMConfig, system: string, history: ChatTur
     try { args = JSON.parse(tc.function?.arguments || '{}') } catch { /* ignore */ }
     return { id: tc.id || `oai_${Date.now()}_${i}`, name: tc.function?.name || '', args }
   })
-  if (choice?.finish_reason === 'content_filter') return { text: '', toolCalls: [], refusal: 'xavfsizlik sababli' }
+  if (choice?.finish_reason === 'content_filter') return { text: '', toolCalls: [], refusal: SAFETY_REASON() }
   return { text: (text || '').trim(), toolCalls }
 }
 
@@ -393,7 +438,7 @@ async function callOpenAICompat(cfg: LLMConfig, system: string, history: ChatTur
 // ============================================================
 
 async function callProxy(cfg: LLMConfig, system: string, history: ChatTurn[]): Promise<ProviderReply> {
-  if (!BUILTIN_PROXY_URL) throw new Error("Sotuvchi serveri sozlanmagan.")
+  if (!BUILTIN_PROXY_URL) throw new Error(tri("Sotuvchi serveri sozlanmagan.", "Сервер продавца не настроен.", "The vendor server is not configured."))
   const url = BUILTIN_PROXY_URL.replace(/\/+$/, '') + '/v1/chat/completions'
   const body = {
     model: cfg.model === 'auto' ? '' : cfg.model,
@@ -406,15 +451,17 @@ async function callProxy(cfg: LLMConfig, system: string, history: ChatTurn[]): P
   let res: Response
   try { res = await fetchWithTimeout(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) }
   catch (e) {
-    const msg = (e as Error).name === 'AbortError' ? 'Server javob bermadi (vaqt tugadi).' : `Serverga ulanib bo'lmadi: ${(e as Error).message}`
+    const msg = (e as Error).name === 'AbortError'
+      ? tri('Server javob bermadi (vaqt tugadi).', 'Сервер не ответил (время ожидания истекло).', 'The server did not respond (timed out).')
+      : tri(`Serverga ulanib bo'lmadi: ${(e as Error).message}`, `Не удалось подключиться к серверу: ${(e as Error).message}`, `Could not connect to the server: ${(e as Error).message}`)
     throw new Error(msg)
   }
   if (!res.ok) {
     let detail = ''
     try { const j = await res.json(); detail = j?.error?.message || JSON.stringify(j) } catch { detail = await res.text().catch(() => '') }
-    if (res.status === 429) throw new Error('Server limiti tugadi (429). Birozdan keyin urining yoki boshqa provayder tanlang.')
-    if (res.status === 503) throw new Error('Server vaqtincha ishlamayapti (503).')
-    throw new Error(`Server xatosi ${res.status}: ${detail}`)
+    if (res.status === 429) throw new Error(tri('Server limiti tugadi (429). Birozdan keyin urining yoki boshqa provayder tanlang.', 'Лимит сервера исчерпан (429). Повторите попытку позже или выберите другого провайдера.', 'Server limit reached (429). Try again later or choose another provider.'))
+    if (res.status === 503) throw new Error(tri('Server vaqtincha ishlamayapti (503).', 'Сервер временно недоступен (503).', 'The server is temporarily unavailable (503).'))
+    throw new Error(tri(`Server xatosi ${res.status}: ${detail}`, `Ошибка сервера ${res.status}: ${detail}`, `Server error ${res.status}: ${detail}`))
   }
   const data = await res.json()
   const choice = data?.choices?.[0]
@@ -425,7 +472,7 @@ async function callProxy(cfg: LLMConfig, system: string, history: ChatTurn[]): P
     try { args = JSON.parse(tc.function?.arguments || '{}') } catch { /* ignore */ }
     return { id: tc.id || `px_${Date.now()}_${i}`, name: tc.function?.name || '', args }
   })
-  if (choice?.finish_reason === 'content_filter') return { text: '', toolCalls: [], refusal: 'xavfsizlik sababli' }
+  if (choice?.finish_reason === 'content_filter') return { text: '', toolCalls: [], refusal: SAFETY_REASON() }
   return { text: (text || '').trim(), toolCalls }
 }
 
@@ -460,7 +507,7 @@ export async function runLLMTurn(
 ): Promise<LLMTurnResult> {
   const history: ChatTurn[] = [...priorHistory, { role: 'user', text: userText }]
   const call = cfg.provider === 'proxy' ? callProxy : cfg.provider === 'claude' ? callClaude : cfg.provider === 'gemini' ? callGemini : isOpenAICompat(cfg.provider) ? callOpenAICompat : null
-  if (!call) throw new Error(`Noma'lum AI provayder: ${cfg.provider}. Sozlamalarni tekshiring.`)
+  if (!call) throw new Error(tri(`Noma'lum AI provayder: ${cfg.provider}. Sozlamalarni tekshiring.`, `Неизвестный AI-провайдер: ${cfg.provider}. Проверьте настройки.`, `Unknown AI provider: ${cfg.provider}. Check the settings.`))
   let guard = 0
 
   while (guard++ < 8) {
@@ -469,28 +516,28 @@ export async function runLLMTurn(
 
     if (reply.refusal) {
       history.push({ role: 'assistant', text: `(rad etildi: ${reply.refusal})` })
-      return { text: `Kechirasiz, bu so'rovni bajara olmayman (${reply.refusal}).`, history }
+      return { text: tri(`Kechirasiz, bu so'rovni bajara olmayman (${reply.refusal}).`, `Извините, я не могу выполнить этот запрос (${reply.refusal}).`, `Sorry, I can't carry out this request (${reply.refusal}).`), history }
     }
 
     history.push({ role: 'assistant', text: reply.text || undefined, toolCalls: reply.toolCalls.length ? reply.toolCalls : undefined, rawParts: reply.rawParts })
 
     if (reply.toolCalls.length === 0) {
-      return { text: reply.text || '✓ Bajarildi.', history }
+      return { text: reply.text || tri('✓ Bajarildi.', '✓ Готово.', '✓ Done.'), history }
     }
 
     const results: NeutralToolResult[] = []
     for (const tc of reply.toolCalls) {
       const tool = findTool(tc.name)
       let result: ToolResult
-      if (!tool) result = { ok: false, message: `Noma'lum funksiya: ${tc.name}` }
-      else { try { result = await tool.run(tc.args || {}, ctx) } catch (e) { result = { ok: false, message: `Xato: ${(e as Error).message}` } } }
+      if (!tool) result = { ok: false, message: tri(`Noma'lum funksiya: ${tc.name}`, `Неизвестная функция: ${tc.name}`, `Unknown function: ${tc.name}`) }
+      else { try { result = await tool.run(tc.args || {}, ctx) } catch (e) { result = { ok: false, message: tri(`Xato: ${(e as Error).message}`, `Ошибка: ${(e as Error).message}`, `Error: ${(e as Error).message}`) } } }
       hooks.onToolResult?.(tc.name, result)
       if (result.navigate) hooks.onNavigate?.(result.navigate)
       results.push({ id: tc.id, name: tc.name, content: result.message, isError: !result.ok })
     }
     history.push({ role: 'tool', results })
   }
-  return { text: "Juda ko'p amal — to'xtatildi. Buyruqni soddalashtiring.", history }
+  return { text: tri("Juda ko'p amal — to'xtatildi. Buyruqni soddalashtiring.", "Слишком много действий — остановлено. Упростите команду.", "Too many steps — stopped. Please simplify the command."), history }
 }
 
 // ============================================================

@@ -84,6 +84,28 @@ interface ProjectState {
   removeTimetable: (id: string) => void
 }
 
+/** Eski ma'lumotdagi nuqson: fanning qisqa nomi "Ona tili" → "Ona " (oxirida probel) bo'lib saqlangan (newSubject: name.slice(0, 4)).
+ *  Yuklashda tuzatiladi; probel yo'q bo'lsa obyekt o'zgarishsiz qaytariladi. */
+function trimSubjectShorts(p: Project): Project {
+  if (!p?.subjects?.some((x) => typeof x.short === 'string' && x.short !== x.short.trim())) return p
+  return { ...p, subjects: p.subjects.map((x) => (typeof x.short === 'string' ? { ...x, short: x.short.trim() } : x)) }
+}
+
+/** Saqlangan loyihani yuklashdagi BARCHA migratsiyalar bitta joyda — switchScope/loadScope/merge uchalasi ham shuni chaqiradi
+ *  (avval har birida alohida yozilgani uchun loadScope'da methodicalDay migratsiyasi tushib qolgan edi). */
+function fixLoadedProject(p: Project): Project {
+  if (p?.teachers) {
+    p.teachers = p.teachers.map((t: any) => {
+      if (!Array.isArray(t.methodicalDays)) {
+        t.methodicalDays = t.methodicalDay != null && t.methodicalDay >= 0 ? [t.methodicalDay] : []
+      }
+      delete t.methodicalDay
+      return t
+    })
+  }
+  return trimSubjectShorts(p)
+}
+
 export const useProject = create<ProjectState>()(
   persist(
     (set, get) => {
@@ -121,16 +143,7 @@ export const useProject = create<ProjectState>()(
           if (stored) {
             try {
               const parsed = JSON.parse(stored as string)
-              project = parsed?.state?.project ?? defaultProject()
-              if (project.teachers) {
-                project.teachers = project.teachers.map((t: any) => {
-                  if (!Array.isArray(t.methodicalDays)) {
-                    t.methodicalDays = t.methodicalDay != null && t.methodicalDay >= 0 ? [t.methodicalDay] : []
-                    delete t.methodicalDay
-                  }
-                  return t
-                })
-              }
+              project = fixLoadedProject(parsed?.state?.project ?? defaultProject())
             } catch {
               project = defaultProject()
             }
@@ -169,7 +182,7 @@ export const useProject = create<ProjectState>()(
           if (stored) {
             try {
               const parsed = JSON.parse(stored as string)
-              project = parsed?.state?.project ?? defaultProject()
+              project = fixLoadedProject(parsed?.state?.project ?? defaultProject())
             } catch {
               project = defaultProject()
             }
@@ -417,15 +430,7 @@ export const useProject = create<ProjectState>()(
       partialize: (s) => ({ project: s.project, scope: s.scope }),
       merge: (persisted, current) => {
         const s = persisted as { project?: Project }
-        if (s?.project?.teachers) {
-          s.project.teachers = s.project.teachers.map((t: any) => {
-            if (!Array.isArray(t.methodicalDays)) {
-              t.methodicalDays = t.methodicalDay != null && t.methodicalDay >= 0 ? [t.methodicalDay] : []
-            }
-            delete t.methodicalDay
-            return t
-          })
-        }
+        if (s?.project) s.project = fixLoadedProject(s.project)
         return { ...current, ...s } as ProjectState
       },
     },
